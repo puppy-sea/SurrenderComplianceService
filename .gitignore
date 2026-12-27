@@ -1,0 +1,14 @@
+# SurrenderComplianceService
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+*.egg-info/
+dist/
+.idea/
+.vscode/
+*.dbskills/
+superpowers/
+skills/
+superpowers/

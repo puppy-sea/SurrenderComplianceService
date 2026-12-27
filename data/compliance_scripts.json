@@ -1,0 +1,62 @@
+[
+    {
+        "id": "script_001",
+        "category": "退保后果告知",
+        "stage": "notice",
+        "insurance_type": "重疾",
+        "keywords": ["保障终止", "重新投保", "核保"],
+        "content": "退保后本保单所有保障同时终止。重新投保需重新核保，可能因年龄、健康状况变化而加费或拒保。",
+        "citation": "script_001",
+        "version": "v1.0"
+    },
+    {
+        "id": "script_002",
+        "category": "退保金额告知",
+        "stage": "notice",
+        "insurance_type": "重疾",
+        "keywords": ["现金价值", "退保金额", "已交保费"],
+        "content": "根据您的保单信息，您已交保费{total_premium}元，当前退保可退还现金价值{cash_value}元。犹豫期后退保按现金价值退还。",
+        "citation": "script_002",
+        "version": "v1.0"
+    },
+    {
+        "id": "script_003",
+        "category": "材料清单",
+        "stage": "notice",
+        "insurance_type": "重疾",
+        "keywords": ["材料", "证件", "银行卡"],
+        "content": "办理退保需要以下材料：① 投保人有效身份证件 ② 保险合同原件 ③ 银行账户信息（用于接收退款） ④ 退保申请书（可在线签署）。材料需一次性提交完整避免延误。",
+        "citation": "script_003",
+        "version": "v1.0"
+    },
+    {
+        "id": "script_004",
+        "category": "犹豫期退保",
+        "stage": "notice",
+        "insurance_type": "通用",
+        "keywords": ["犹豫期", "全额退款"],
+        "content": "您的保单目前处于犹豫期内（自签收保单次日起15日）。犹豫期内退保可全额退还已交保费，仅扣除工本费（如有）。",
+        "citation": "script_004",
+        "version": "v1.0"
+    },
+    {
+        "id": "script_005",
+        "category": "重新投保提示",
+        "stage": "notice",
+        "insurance_type": "医疗",
+        "keywords": ["重新投保", "等待期", "既往症"],
+        "content": "退保后重新投保医疗保险，新的等待期将重新计算。等待期内发生的医疗费用不在保障范围内。已有疾病可能在新保单中被列为免责条款。",
+        "citation": "script_005",
+        "version": "v1.0"
+    },
+    {
+        "id": "script_006",
+        "category": "安全兜底",
+        "stage": "fallback",
+        "insurance_type": "通用",
+        "keywords": ["合规", "兜底"],
+        "content": "关于您咨询的退保事宜，由于当前信息不足以给出完整答复，我已为您登记。客服人员将在工作时间内联系您，届时为您提供详细的退保方案。",
+        "citation": "script_fallback_001",
+        "version": "v1.0"
+    }
+]

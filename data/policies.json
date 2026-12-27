@@ -1,0 +1,72 @@
+[
+    {
+        "policy_no": "POL202401001234",
+        "user_id": "user_001",
+        "product_name": "XX终身重疾险",
+        "product_type": "重疾",
+        "status": "ACTIVE",
+        "effective_date": "2024-03-15",
+        "total_premium": 36000.0,
+        "cash_value": 8300.0,
+        "sum_assured": 500000.0,
+        "in_cooling_off": false,
+        "insured_name": "张*",
+        "insured_id_masked": "1101**********1234"
+    },
+    {
+        "policy_no": "POL202406005678",
+        "user_id": "user_001",
+        "product_name": "XX百万医疗险",
+        "product_type": "医疗",
+        "status": "ACTIVE",
+        "effective_date": "2024-06-01",
+        "total_premium": 1200.0,
+        "cash_value": 0.0,
+        "sum_assured": 2000000.0,
+        "in_cooling_off": false,
+        "insured_name": "张*",
+        "insured_id_masked": "1101**********1234"
+    },
+    {
+        "policy_no": "POL202501009012",
+        "user_id": "user_001",
+        "product_name": "XX意外伤害险",
+        "product_type": "意外",
+        "status": "ACTIVE",
+        "effective_date": "2025-01-10",
+        "total_premium": 500.0,
+        "cash_value": 0.0,
+        "sum_assured": 1000000.0,
+        "in_cooling_off": true,
+        "insured_name": "张*",
+        "insured_id_masked": "1101**********1234"
+    },
+    {
+        "policy_no": "POL202303001111",
+        "user_id": "user_002",
+        "product_name": "XX年金险",
+        "product_type": "年金",
+        "status": "LOANED",
+        "effective_date": "2023-03-01",
+        "total_premium": 100000.0,
+        "cash_value": 85000.0,
+        "sum_assured": 300000.0,
+        "in_cooling_off": false,
+        "insured_name": "李*",
+        "insured_id_masked": "3101**********5678"
+    },
+    {
+        "policy_no": "POL202509002222",
+        "user_id": "user_002",
+        "product_name": "XX定期寿险",
+        "product_type": "寿险",
+        "status": "ACTIVE",
+        "effective_date": "2025-09-01",
+        "total_premium": 6000.0,
+        "cash_value": 1800.0,
+        "sum_assured": 1000000.0,
+        "in_cooling_off": true,
+        "insured_name": "李*",
+        "insured_id_masked": "3101**********5678"
+    }
+]
