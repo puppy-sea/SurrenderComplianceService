@@ -31,6 +31,13 @@
 3. 云端 provider 调用时 prompt 含金额 `12350 元` → 脱敏后应变为 `[amount_1] 元`
 4. 本地 provider 调用时同样 prompt → 不应脱敏，金额保持原文
 5. 健康检查缓存未过期（5s 内）→ 不应再发 HTTP 请求检查
+6. provider 收到 HTTP 429 → 应返回 `RETRYABLE` 错误标记，由上层 Gateway 决定重试策略
+7. provider 收到 HTTP 401/403 → 不应重试，应抛 `FatalProviderError`
+8. provider 收到 HTTP 500+ 或连接超时 → 应返回 `ProviderUnavailableError`
+9. provider 收到空 choices/content 数组 → 不应 IndexError，应抛 `MalformedResponseError`
+10. httpx.AsyncClient 必须设 timeout（连接 10s + 读取 30s）
+11. concurrent 调用 provider 时，同一个 AsyncClient 实例必须安全（httpx 已保证，spec 要写明确）
+12. `generate()` 的 latency_ms 必须覆盖从发请求到完整响应的 wall-clock 时间，不含重试
 
 ---
 
