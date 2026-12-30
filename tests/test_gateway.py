@@ -13,7 +13,11 @@ from llm.gateway import FALLBACK_RESPONSE, LLMGateway
 from llm.masker import PromptMasker
 from llm.metering import LLMCallRecord, MeteringStore
 from llm.models import ChatResult, ProviderType, RouteTarget, SensitivityLevel
-from llm.provider import ProviderUnavailableError
+from llm.provider import (
+    ProviderFatalError,
+    ProviderRetryableError,
+    ProviderUnavailableError,
+)
 from llm.router import RuleRouter
 
 # generate() 是协程——本文件所有测试都是 async
@@ -264,3 +268,129 @@ async def test_generate_failure_marks_provider_unhealthy_immediately():
 
     provider.health_check.assert_awaited_once()  # 没有再调 health_check()
     provider.generate.assert_awaited_once()      # 也没有再调 generate()——被跳过了
+
+
+# ─── RED 10: deadline 已过期 → 直接兜底，不调 provider ───
+
+
+async def test_expired_deadline_returns_fallback_without_calling_provider():
+    """deadline 已过期 → 返回 FALLBACK，不调 provider.generate，也不做 health_check"""
+    provider = FakeProvider()
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]}, {"cloud-fast": provider})
+
+    result = await gateway.generate("你好", "intent", deadline=time.time() - 1)
+
+    assert result.text == FALLBACK_RESPONSE["intent"]
+    assert result.provider == "fallback"
+    assert result.finish_reason == "fallback"
+    assert result.model == ""
+    provider.health_check.assert_not_awaited()
+    provider.generate.assert_not_awaited()
+
+
+# ─── RED 11: deadline 在未来 → 预算内正常返回 ───
+
+
+async def test_future_deadline_allows_normal_generate():
+    """deadline 是未来时间 → 正常调用 provider 并返回其结果"""
+    expected = ChatResult(
+        text="ok within budget", model="test-model", provider="test",
+        finish_reason="stop", latency_ms=3.0,
+    )
+    provider = FakeProvider(generate_result=expected)
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]}, {"cloud-fast": provider})
+
+    result = await gateway.generate("你好", "intent", deadline=time.time() + 60)
+
+    assert result is expected
+    provider.generate.assert_awaited_once()
+
+
+# ─── RED 12: trace_id 传入 → 计量记录与传入一致 ───
+
+
+async def test_trace_id_is_propagated_to_metering_record():
+    """调用方传入 trace_id → LLMCallRecord.trace_id 与传入值一致"""
+    provider = FakeProvider()
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]}, {"cloud-fast": provider})
+
+    with patch.object(gateway.metering_store, "record") as record:
+        await gateway.generate("你好", "intent", trace_id="trace-abc-123")
+
+    record.assert_called_once()
+    metered = record.call_args.args[0]
+    assert isinstance(metered, LLMCallRecord)
+    assert metered.trace_id == "trace-abc-123"
+
+
+# ─── RED 13: trace_id 不传 → 仍生成非空 trace_id ───
+
+
+async def test_trace_id_is_generated_when_not_provided():
+    """不传 trace_id → 自动生成非空 trace_id 写入计量记录"""
+    provider = FakeProvider()
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]}, {"cloud-fast": provider})
+
+    with patch.object(gateway.metering_store, "record") as record:
+        await gateway.generate("你好", "intent")
+
+    record.assert_called_once()
+    metered = record.call_args.args[0]
+    assert isinstance(metered.trace_id, str)
+    assert metered.trace_id
+
+
+# ─── RED 14: ProviderFatalError → 不切备，直接返回兜底 ───
+
+
+async def test_fatal_error_does_not_failover_and_returns_fallback():
+    """ProviderFatalError（401/403）→ 标记 unhealthy，不切备，直接返回 FALLBACK"""
+    primary = FakeProvider(generate_error=ProviderFatalError("auth error 401"))
+    backup = FakeProvider()
+    gateway = make_gateway(
+        {
+            "intent": [
+                cloud_target("primary", model_name="primary-model", priority=1),
+                cloud_target("backup", model_name="backup-model", priority=2),
+            ]
+        },
+        {"primary": primary, "backup": backup},
+    )
+
+    result = await gateway.generate("我要退保", "intent")
+
+    assert result.text == FALLBACK_RESPONSE["intent"]
+    assert result.provider == "fallback"
+    assert result.finish_reason == "fallback"
+    primary.generate.assert_awaited_once()
+    backup.generate.assert_not_awaited()
+    assert gateway._health_cache["primary"][0] is False
+
+
+# ─── RED 15: ProviderRetryableError → 切备 ───
+
+
+async def test_retryable_error_fails_over_to_backup():
+    """ProviderRetryableError（429）→ 标记 unhealthy → 切到备用 provider 并返回其结果"""
+    primary = FakeProvider(generate_error=ProviderRetryableError("rate limited 429"))
+    backup_result = ChatResult(
+        text="ok from backup", model="backup-model", provider="backup",
+        finish_reason="stop", latency_ms=2.0,
+    )
+    backup = FakeProvider(generate_result=backup_result)
+    gateway = make_gateway(
+        {
+            "intent": [
+                cloud_target("primary", model_name="primary-model", priority=1),
+                cloud_target("backup", model_name="backup-model", priority=2),
+            ]
+        },
+        {"primary": primary, "backup": backup},
+    )
+
+    result = await gateway.generate("我要退保", "intent")
+
+    assert result is backup_result
+    primary.generate.assert_awaited_once()
+    backup.generate.assert_awaited_once_with("我要退保", "backup-model")
+    assert gateway._health_cache["primary"][0] is False

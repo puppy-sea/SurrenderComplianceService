@@ -1,7 +1,8 @@
 """LLM Gateway 主入口 — 四层串联：路由 → 脱敏 → adapter → 主备切换
 
 业务代码只依赖这一个入口：``await gateway.generate(prompt, task_type="intent")``。
-provider 侧的任何故障都不会向外抛异常：要么切到下一个候选，要么返回兜底响应。
+provider 侧的故障（ProviderError 及超时）不会向外抛异常：要么切到下一个候选，
+要么返回兜底响应；非 ProviderError 的异常属于程序 bug，照常抛出。
 """
 
 import logging
@@ -12,7 +13,7 @@ from llm.config import SENSITIVITY_MAP
 from llm.masker import PromptMasker
 from llm.metering import LLMCallRecord, MeteringStore
 from llm.models import ChatResult, ProviderType, RouteTarget, SensitivityLevel
-from llm.provider import LLMProvider
+from llm.provider import LLMProvider, ProviderError, ProviderFatalError
 from llm.router import RuleRouter
 
 logger = logging.getLogger(__name__)
@@ -41,35 +42,77 @@ class LLMGateway:
         # {provider_name: (is_healthy, 写入时的 time.time())}
         self._health_cache: dict[str, tuple[bool, float]] = {}
 
-    async def generate(self, prompt: str, task_type: str) -> ChatResult:
+    async def generate(self, prompt: str, task_type: str,
+                       deadline: float | None = None,
+                       trace_id: str | None = None) -> ChatResult:
         """按 task_type 路由并调用 LLM，返回统一的 ChatResult。
 
         1. 空 prompt → 抛 ValueError（不把空 prompt 发给 LLM）
         2. router.resolve(task_type) → 按 priority ASC 的候选列表；为空则直接走兜底
-        3. 逐个候选：健康检查（5s TTL 缓存）→ 脱敏 → provider.generate()
-           - 不健康 / 抛任何异常 → 跳到下一个候选（抛异常的同时立刻标记 unhealthy）
+        3. 逐个候选：预算检查 → 健康检查（5s TTL 缓存）→ 脱敏 → provider.generate()
+           - 健康检查失败/抛异常 → 跳过该候选
+           - ProviderFatalError（401/403）→ 标记 unhealthy，不切备，直接返回兜底
+           - 其他 ProviderError（429/5xx/超时/畸形响应）→ 标记 unhealthy，切下一个候选
+           - 非 ProviderError 的异常 → 程序 bug，照常抛出
            - 成功 → 记 metering → 返回
-        4. 候选全部不可用 → 返回 provider="fallback" 的兜底结果，不抛异常
+        4. 候选全部不可用 / deadline 已过期 → 返回 provider="fallback" 的兜底结果，不抛异常
 
-        只有 provider 侧的故障会被吞掉；脱敏等本地逻辑出错属于程序 bug，照常抛出。
+        Args:
+            deadline: 绝对时间戳（time.time() 口径）；None 表示不限预算。
+                      每个候选调用前检查，过期则不再尝试后续候选，直接返回兜底。
+            trace_id: 调用链追踪 ID；None 时自动生成 uuid4().hex。
         """
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty")
+
+        if trace_id is None:
+            trace_id = uuid.uuid4().hex
 
         start = time.perf_counter()
         targets = self.router.resolve(task_type)
 
         for target in targets:
+            # 预算式 deadline：过期后不再尝试任何候选（也不做 health_check）
+            if deadline is not None and time.time() >= deadline:
+                logger.warning(
+                    "LLM Gateway: deadline exceeded before calling provider %r "
+                    "(task=%r), returning fallback",
+                    target.provider_name, task_type,
+                )
+                break
+
             # 脱敏放在 try 之外：masker 出错不该被算成 provider 故障
             safe_prompt = self._mask_prompt(prompt, task_type, target)
+
+            # 健康检查抛异常时保持原行为：标记 unhealthy 并切下一个候选
             try:
-                if not await self._is_healthy(target.provider_name):
-                    continue
+                healthy = await self._is_healthy(target.provider_name)
+            except Exception as exc:
+                self._mark_unhealthy(target.provider_name)
+                logger.warning(
+                    "LLM Gateway: health_check for provider %r (task=%r) raised, "
+                    "trying next route target: %r",
+                    target.provider_name, task_type, exc,
+                )
+                continue
+            if not healthy:
+                continue
+
+            try:
                 result = await self.providers[target.provider_name].generate(
                     safe_prompt, target.model_name
                 )
-            except Exception as exc:
-                # 消极发现：generate 失败 → 立刻标记 unhealthy，5s 内不再试探
+            except ProviderFatalError as exc:
+                # 401/403：认证/权限类错误，切备也无意义 → 标记 unhealthy，不切备
+                self._mark_unhealthy(target.provider_name)
+                logger.error(
+                    "LLM Gateway: provider %r (model=%r, task=%r) fatal error, "
+                    "not failing over: %r",
+                    target.provider_name, target.model_name, task_type, exc,
+                )
+                break
+            except (ProviderError, TimeoutError) as exc:
+                # 消极发现：可重试/不可用/畸形响应 → 立刻标记 unhealthy，5s 内不再试探
                 self._mark_unhealthy(target.provider_name)
                 logger.warning(
                     "LLM Gateway: provider %r (model=%r, task=%r) failed, "
@@ -78,7 +121,7 @@ class LLMGateway:
                 )
                 continue
 
-            self._record(result, task_type)
+            self._record(result, task_type, trace_id)
             return result
 
         logger.warning(
@@ -125,12 +168,12 @@ class LLMGateway:
         sensitivity = SENSITIVITY_MAP.get(task_type, SensitivityLevel.NONE)
         return self.masker.apply(prompt, sensitivity)
 
-    def _record(self, result: ChatResult, task_type: str) -> None:
+    def _record(self, result: ChatResult, task_type: str, trace_id: str) -> None:
         """计量层：记录一次成功调用的 token 用量和耗时。"""
         usage = result.usage or {}
         self.metering_store.record(
             LLMCallRecord(
-                trace_id=uuid.uuid4().hex,
+                trace_id=trace_id,
                 task_type=task_type,
                 model_name=result.model,
                 provider=result.provider,
