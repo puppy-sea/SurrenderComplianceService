@@ -66,6 +66,8 @@ class Span:
     error: bool = False
     # start_trace 捕获的 contextvar Token：finish_trace 凭它精确复位（P0-1）
     token: Token | None = field(default=None, repr=False, compare=False)
+    # finish_trace 幂等标志（P1）：已收表的 trace 不再重复落盘
+    finished: bool = field(default=False, repr=False, compare=False)
 
     @property
     def duration_ms(self) -> float:
@@ -159,18 +161,21 @@ def start_trace(trace_id: str, name: str = "turn") -> Span:
 
 
 def finish_trace(span: Span, out_path: Path | None = None) -> None:
-    """停根表并清理 contextvar。
+    """停根表并清理 contextvar。幂等（P1）：重复调用不再重复停表/落盘。
 
     out_path 给定则追加写一行 JSONL（一个 turn 一行，格式由
     ``middleware.collector.JsonlCollector`` 唯一持有）；不给则只停表。
     行为上"完成一条 trace"与"落盘"解耦，落不落盘由调用方决定。
     """
+    if span.finished:
+        return  # 幂等：一个 turn 永远只有一行 JSONL
     if span.end is None:
         span.end = time.perf_counter()
     if _current.get() is span:
         # 只在 _current 确实指向本根时复位：乱序 finish（外层先收）不得
         # clobber 内层正在使用的 context
         _reset_current(span.token, None)
+    span.finished = True
     if out_path is not None:
         # 延迟导入：span 核心不在模块级依赖 collector，两个方向都不会成环
         from middleware.collector import JsonlCollector

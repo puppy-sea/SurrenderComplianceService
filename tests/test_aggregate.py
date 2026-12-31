@@ -161,6 +161,45 @@ def test_aggregate_reads_legacy_total_ms_spans_format(tmp_path):
     assert result["intent"]["count"] == 1
 
 
+# ─── P1: 合法 JSON 但非 dict 的行 / 脏 children 条目 ───
+
+
+def test_aggregate_skips_non_dict_json_lines(tmp_path):
+    """合法 JSON 但非 dict 的行（数组/数字/字符串/null）与坏 JSON 一起混进文件：
+    全部跳过不崩，好行照常聚合（旧代码对非 dict 行 AttributeError）"""
+    path = tmp_path / "dirty.jsonl"
+    _write_line(path, "t1", [_span("intent", 10, 10)])
+    with path.open("a", encoding="utf-8") as f:
+        f.write("[1, 2, 3]\n")     # list
+        f.write("42\n")            # int
+        f.write("\"a string\"\n")  # str
+        f.write("null\n")          # None
+        f.write("{not json\n")     # 非法 JSON（原有行为：跳过）
+        f.write("\n")              # 空行（原有行为：跳过）
+    _write_line(path, "t2", [_span("intent", 30, 30)])
+
+    result = aggregate(path)
+
+    assert result["intent"]["count"] == 2  # 脏行不报废整份观测
+    assert result["turn"]["count"] == 2
+
+
+def test_aggregate_skips_non_dict_children_entries(tmp_path):
+    """children 里混进非 dict 条目（坏写入/手工编辑）：跳过不崩"""
+    path = tmp_path / "dirty_children.jsonl"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "name": "turn", "trace_id": "t1", "duration_ms": 30.0,
+            "children": [_span("intent", 10, 10), "garbage", 42, None],
+            "wall_ts": 1.0,
+        }, ensure_ascii=False) + "\n")
+
+    result = aggregate(path)
+
+    assert result["intent"]["count"] == 1
+    assert result["turn"]["count"] == 1
+
+
 # ─── RED 4: CLI 打印表格 ───
 
 

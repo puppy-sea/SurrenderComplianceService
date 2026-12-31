@@ -45,8 +45,9 @@ def aggregate(path: Path) -> dict[str, dict]:
 
     返回 ``{name: {count, p50_ms, mean_ms, p95_ms, exclusive_p95_ms}}``；
     根行的 ``exclusive_p95_ms`` 为 None（exclusive 对根无意义，跳过）。
-    空文件（或没有任何 span）返回 ``{}``。坏行（非法 JSON）跳过不崩——
-    离线分析工具不因一行脏数据报废整份观测。
+    空文件（或没有任何 span）返回 ``{}``。坏行（非法 JSON、合法 JSON 但非
+    dict、children 里的非 dict 条目）跳过不崩——离线分析工具不因一行脏数据
+    报废整份观测。
     """
     durations: dict[str, list[float]] = {}
     exclusives: dict[str, list[float]] = {}
@@ -58,6 +59,9 @@ def aggregate(path: Path) -> dict[str, dict]:
         try:
             record = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict):
+            # 合法 JSON 但非 dict（数组/数字/字符串/null）→ 坏行，跳过不崩（P1）
             continue
         # 根折叠成伪 span 行（行级的 name，默认 "turn"）：样本取行级时长
         # （旧格式 total_ms 兼容）。exclusive 对根无意义，不进 exclusives。
@@ -118,8 +122,11 @@ def _collect(span: dict, durations: dict[str, list[float]],
              exclusives: dict[str, list[float]]) -> None:
     """递归展平一棵 span 子树，按名字累积 duration / exclusive 样本。
 
-    负 exclusive（并行子 span 场景，见模块 docstring）钳 0 后再累积。
+    负 exclusive（并行子 span 场景，见模块 docstring）钳 0 后再累积；
+    非 dict 的条目（坏写入/手工编辑）跳过不崩（P1）。
     """
+    if not isinstance(span, dict):
+        return
     name = span.get("name")
     if not name:
         return

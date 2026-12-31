@@ -166,3 +166,48 @@ def test_exclusive_ms_not_negative_with_parallel_children():
     root = asyncio.run(run())
     assert len(root.children) == 2
     assert root.exclusive_ms >= 0  # 旧代码：约 -20ms
+
+
+def test_error_in_parallel_gather_child_marks_only_that_span():
+    """gather 里一个子任务抛异常：只标那一个子 span error=True，
+    兄弟 span 不受牵连，异常仍传给 gather 调用方（失败+并发复合场景）"""
+    async def run():
+        root = start_trace("t-par-err")
+
+        async def ok():
+            with root.child("ok_step"):
+                await asyncio.sleep(0.01)
+
+        async def boom():
+            with root.child("boom_step"):
+                raise RuntimeError("x")
+
+        results = await asyncio.gather(ok(), boom(), return_exceptions=True)
+        return root, results
+
+    root, results = asyncio.run(run())
+    by_name = {c.name: c for c in root.children}
+    assert by_name["ok_step"].error is False
+    assert by_name["boom_step"].error is True
+    assert any(isinstance(r, RuntimeError) for r in results)
+    finish_trace(root)
+
+
+# ─── P1: finish_trace 幂等 ───
+
+
+def test_finish_trace_idempotent(tmp_path):
+    """重复 finish_trace：不重复写 JSONL（一个 turn 永远只有一行）"""
+    path = tmp_path / "spans.jsonl"
+    root = start_trace("t-idem")
+    with root.child("step"):
+        pass
+    finish_trace(root, out_path=path)
+    first_duration = root.duration_ms
+
+    time.sleep(0.01)
+    finish_trace(root, out_path=path)  # 旧代码：又追加一行
+
+    lines = path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1                      # 旧代码：2 行
+    assert root.duration_ms == pytest.approx(first_duration)  # 表不重停
