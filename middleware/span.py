@@ -3,7 +3,8 @@
 通用观测库的第一块：Span 本身。设计口径对齐调优文档 §0.1 / 架构文档 §4.5：
 
 - 计时用 ``time.perf_counter()``（单调钟），墙钟戳只在落盘时取 ``time.time()``
-- 父 span 的 exclusive_ms = 自身时长 − 直接子 span 时长之和（孙辈已计入子辈，不重复扣）
+- 父 span 的 exclusive_ms = 自身时长 − 直接子 span 时长之和（孙辈已计入子辈，不重复扣）；
+  口径假设子 span 严格串行，并行（gather）场景钳 0 不为负
 - 异步传播用 ``contextvars.ContextVar``：``await`` 切协程不丢父节点；
   并发 turn 各自持有 context 副本，互不串树
 - 异常路径：span 仍停表并记 ``error=True``，异常向上原样传播不吞
@@ -74,8 +75,14 @@ class Span:
 
     @property
     def exclusive_ms(self) -> float:
-        """专属耗时（毫秒）= 自身时长 − 直接子 span 时长之和。"""
-        return self.duration_ms - sum(c.duration_ms for c in self.children)
+        """专属耗时（毫秒）= 自身时长 − 直接子 span 时长之和，下限 0（P0-3）。
+
+        口径假设直接子 span **严格串行**；``asyncio.gather`` 等并行子 span 的
+        时长互相重叠，求和会超过父时长、差值为负——此时钳 0（真实自耗无从
+        从总时长里分离，0 是"归零收益"的保守上界）。聚合层
+        （``scripts/aggregate_spans.py``）对旧数据里的负样本同样钳 0。
+        """
+        return max(0.0, self.duration_ms - sum(c.duration_ms for c in self.children))
 
     def attr(self, **kwargs) -> None:
         """挂观测属性，如 ``span.attr(model="gpt-4o", tokens=1420)``。"""

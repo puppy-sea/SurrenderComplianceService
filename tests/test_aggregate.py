@@ -99,6 +99,25 @@ def test_aggregate_across_turns_same_name_and_nested(tmp_path):
     assert result["rag.search"]["count"] == 1
 
 
+# ─── P0-3: 并行口径下负 exclusive 不进 §0.1 待填表 ───
+
+
+def test_aggregate_negative_exclusive_clamped_to_zero(tmp_path):
+    """并行子 span 场景（旧代码写出/手写的负 exclusive 样本）：钳 0，不进负值"""
+    path = tmp_path / "spans.jsonl"
+    # 父 100ms，两个并行子各 80ms → 串行口径 exclusive = 100-160 = -60
+    _write_line(path, "t1", [
+        _span("rag", 100, -60, children=[
+            _span("rag.search", 80, 80),
+            _span("rag.search", 80, 80),
+        ]),
+    ])
+
+    result = aggregate(path)
+
+    assert result["rag"]["exclusive_p95_ms"] >= 0  # 旧代码：-60
+
+
 # ─── RED 4: CLI 打印表格 ───
 
 

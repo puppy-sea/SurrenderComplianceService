@@ -18,6 +18,11 @@
 n=1 时任何分位 = 该值本身（"单条 P95 = 该值本身"的唯一自洽口径）；小样本下
 不插值、不外推，P95 永远取到样本内真实出现过的值（计划口径："样本内 P95
 取最近最大值"）。不用 statistics.quantiles：它对 n<4 抛异常且默认插值。
+
+exclusive 口径限制（P0-3）：``exclusive_ms`` 假设直接子 span **严格串行**；
+``asyncio.gather`` 等并行子 span 的时长互相重叠，求和超过父时长、差值为负。
+span 序列化侧已钳 0；这里对旧数据/手写数据里的负样本同样钳 0——负值不进
+§0.1 待填表（真实自耗无从分离，0 是"归零收益"的保守上界）。
 """
 from __future__ import annotations
 
@@ -95,12 +100,16 @@ def main(argv: list[str] | None = None) -> int:
 
 def _collect(span: dict, durations: dict[str, list[float]],
              exclusives: dict[str, list[float]]) -> None:
-    """递归展平一棵 span 子树，按名字累积 duration / exclusive 样本。"""
+    """递归展平一棵 span 子树，按名字累积 duration / exclusive 样本。
+
+    负 exclusive（并行子 span 场景，见模块 docstring）钳 0 后再累积。
+    """
     name = span.get("name")
     if not name:
         return
     durations.setdefault(name, []).append(float(span.get("duration_ms", 0.0)))
-    exclusives.setdefault(name, []).append(float(span.get("exclusive_ms", 0.0)))
+    exclusive = max(0.0, float(span.get("exclusive_ms", 0.0)))
+    exclusives.setdefault(name, []).append(exclusive)
     for child in span.get("children", []):
         _collect(child, durations, exclusives)
 

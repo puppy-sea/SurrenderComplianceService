@@ -145,3 +145,24 @@ def test_trace_span_after_reentry_does_not_attach_to_dead_root():
 
     assert fn() == 42
     assert [c.name for c in root.children] == ["late"]  # "solo" 不得出现在死树上
+
+
+# ─── P0-3: exclusive_ms 并行子 span 下不为负 ───
+
+
+def test_exclusive_ms_not_negative_with_parallel_children():
+    """asyncio.gather 两个并行子 span：时长重叠求和会大于父时长，exclusive 钳 0
+    （串行口径假设写进了 exclusive_ms 文档；负值不得流入观测数据）"""
+    async def run():
+        root = start_trace("t-par")
+
+        async def sub(name):
+            with root.child(name):
+                await asyncio.sleep(0.02)
+
+        await asyncio.gather(sub("left"), sub("right"))
+        return root
+
+    root = asyncio.run(run())
+    assert len(root.children) == 2
+    assert root.exclusive_ms >= 0  # 旧代码：约 -20ms
