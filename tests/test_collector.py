@@ -6,6 +6,7 @@
 所有 provider 都是 mock（AsyncMock），不做真实网络调用。
 """
 import json
+import logging
 import time
 from unittest.mock import AsyncMock
 
@@ -60,6 +61,16 @@ def read_one_line(path):
     lines = path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 1, f"expected exactly 1 JSONL line, got {len(lines)}"
     return json.loads(lines[0])
+
+
+def blocked_path(tmp_path):
+    """构造"写不进去"的路径：父路径是个普通文件 → mkdir 失败（模拟磁盘满/权限）。
+
+    collector 的旁路保证（P0-2）：任何 I/O 故障只告警，绝不抛给调用方。
+    """
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a directory", encoding="utf-8")
+    return blocker / "spans.jsonl"
 
 
 # ─── RED 1: 一个 turn 一行 JSONL ───
@@ -197,3 +208,55 @@ async def test_gateway_exception_path_still_writes_error_span(tmp_path):
     gw = data["spans"][0]
     assert gw["name"] == "gateway.generate"
     assert gw["error"] is True
+
+
+# ─── P0-2: JSONL 写失败不吞业务异常 ───
+
+
+def test_collector_write_failure_swallowed_and_logged(tmp_path, caplog):
+    """写失败（磁盘满/权限/路径冲突）：write 不抛，logger.warning 告警——旁路永不 raise"""
+    caplog.set_level(logging.WARNING, logger="middleware.collector")
+    path = blocked_path(tmp_path)
+    root = start_trace("t-io")
+    with root.child("step"):
+        pass
+
+    JsonlCollector(path).write(root)  # 旧代码：FileExistsError 直接抛出
+    finish_trace(root)  # 清理：不泄漏全局 contextvar
+
+    assert "write failed" in caplog.text
+    assert not path.exists()  # 确实没写进去（失败是真实的）
+
+
+@pytest.mark.asyncio
+async def test_gateway_generate_ok_when_jsonl_write_fails(tmp_path, caplog):
+    """写失败时 generate 正常返回：观测旁路故障不改变业务行为"""
+    caplog.set_level(logging.WARNING, logger="middleware.collector")
+    provider = FakeProvider()
+    gateway = make_gateway(
+        {"intent": [cloud_target("primary", priority=1)]},
+        {"primary": provider},
+        collector=JsonlCollector(blocked_path(tmp_path)),
+    )
+
+    result = await gateway.generate("你好", "intent", trace_id="t-io-ok")
+
+    assert result.text == "ok"  # 旧代码：finally 里 write 抛 FileExistsError
+    assert "write failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_gateway_business_exception_survives_jsonl_write_failure(tmp_path, caplog):
+    """程序 bug 异常 + 写失败并存：业务异常原样传播，不被旁路 I/O 异常顶替"""
+    caplog.set_level(logging.WARNING, logger="middleware.collector")
+    provider = FakeProvider(generate_error=RuntimeError("program bug"))
+    gateway = make_gateway(
+        {"intent": [cloud_target("primary", priority=1)]},
+        {"primary": provider},
+        collector=JsonlCollector(blocked_path(tmp_path)),
+    )
+
+    with pytest.raises(RuntimeError, match="program bug"):
+        await gateway.generate("你好", "intent", trace_id="t-io-err")
+
+    assert "write failed" in caplog.text  # 旁路失败有告警，但不改业务结果
