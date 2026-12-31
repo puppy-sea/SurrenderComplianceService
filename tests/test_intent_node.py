@@ -13,16 +13,11 @@ Mock 方式参照 tests/test_gateway.py：真 LLMGateway + FakeProvider（AsyncM
 """
 import json
 import time
-from unittest.mock import AsyncMock
 
 import pytest
 
-from llm.gateway import LLMGateway
-from llm.masker import PromptMasker
-from llm.metering import MeteringStore
-from llm.models import ChatResult, ProviderType, RouteTarget
+from llm.models import ChatResult
 from llm.provider import ProviderUnavailableError
-from llm.router import RuleRouter
 from graph.builder import build_graph
 from graph.nodes.intent import (
     CONFIDENCE_THRESHOLD,
@@ -33,46 +28,14 @@ from graph.nodes.intent import (
 )
 from graph.nodes.prompts.intent import INTENT_CLASSES, build_intent_prompt
 from middleware.collector import JsonlCollector
-
-# ─── helpers（模式照抄 tests/test_gateway.py）───
-
-
-class FakeProvider:
-    """Mock provider：health_check / generate 都是 AsyncMock。"""
-
-    def __init__(self, generate_result=None, generate_error=None):
-        self.health_check = AsyncMock(return_value=True)
-        self.generate = AsyncMock(
-            return_value=generate_result
-            or ChatResult(text="ok", model="test-model", provider="test",
-                          finish_reason="stop", latency_ms=1.0, usage={})
-        )
-        if generate_error is not None:
-            self.generate = AsyncMock(side_effect=generate_error)
-
-
-def cloud_target(provider_name, model_name="test-model", priority=1):
-    return RouteTarget(provider_name=provider_name, provider_type=ProviderType.CLOUD,
-                       model_name=model_name, priority=priority)
-
-
-def make_gateway(rules, providers) -> LLMGateway:
-    router = RuleRouter(rules=rules)
-    return LLMGateway(router, PromptMasker(), providers, MeteringStore())
-
-
-def chat(text: str) -> ChatResult:
-    return ChatResult(text=text, model="test-model", provider="test",
-                      finish_reason="stop", latency_ms=1.0)
-
-
-def gw_with(text: str) -> LLMGateway:
-    """单候选真 Gateway，provider 永远健康并返回给定文本。"""
-    return make_gateway(
-        {"intent": [cloud_target("cloud-fast")]},
-        {"cloud-fast": FakeProvider(generate_result=chat(text))},
-    )
-
+from tests.gateway_fakes import (
+    FakeProvider,
+    RaisingGateway,
+    chat,
+    cloud_target,
+    gw_with,
+    make_gateway,
+)
 
 BASE_STATE = {
     "session_id": "sess-1",

@@ -16,12 +16,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from llm.gateway import LLMGateway
-from llm.masker import PromptMasker
-from llm.metering import MeteringStore
-from llm.models import ChatResult, ProviderType, RouteTarget
+from llm.models import ChatResult
 from llm.provider import ProviderUnavailableError
-from llm.router import RuleRouter
 from graph.builder import build_graph
 from graph.nodes.reason_collect import (
     REASON_QUESTION,
@@ -30,53 +26,20 @@ from graph.nodes.reason_collect import (
 )
 from graph.nodes.prompts.reason import REASON_CLASSES, build_reason_prompt
 from middleware.collector import JsonlCollector
+from tests.gateway_fakes import (
+    FakeProvider,
+    RaisingGateway,
+    chat,
+    cloud_target,
+    gw_with,
+    make_gateway,
+)
 
 REASON_QUESTION_EXPECTED = "方便说一下为什么想退吗？"
 
 
-# ─── helpers（模式照抄 tests/test_gateway.py）───
-
-
-class FakeProvider:
-    def __init__(self, generate_result=None, generate_error=None):
-        self.health_check = AsyncMock(return_value=True)
-        self.generate = AsyncMock(
-            return_value=generate_result
-            or ChatResult(text="ok", model="test-model", provider="test",
-                          finish_reason="stop", latency_ms=1.0, usage={})
-        )
-        if generate_error is not None:
-            self.generate = AsyncMock(side_effect=generate_error)
-
-
-def cloud_target(provider_name, model_name="test-model", priority=1):
-    return RouteTarget(provider_name=provider_name, provider_type=ProviderType.CLOUD,
-                       model_name=model_name, priority=priority)
-
-
-def chat(text: str) -> ChatResult:
-    return ChatResult(text=text, model="test-model", provider="test",
-                      finish_reason="stop", latency_ms=1.0)
-
-
-def make_gateway(rules, providers) -> LLMGateway:
-    return LLMGateway(RuleRouter(rules=rules), PromptMasker(), providers,
-                      MeteringStore())
-
-
-def gw_with(text: str) -> LLMGateway:
-    return make_gateway(
-        {"slot_fill": [cloud_target("cloud-fast")]},
-        {"cloud-fast": FakeProvider(generate_result=chat(text))},
-    )
-
-
-class RaisingGateway:
-    async def generate(self, prompt, task_type, deadline=None, trace_id=None):
-        raise ProviderUnavailableError("gateway broken")
-
-
 class RecordingGateway:
+    """记录每次 gateway.generate 的调用参数（不 mock HHTP，只录参）。"""
     def __init__(self, text='{"reason": "太贵", "confidence": 0.9}'):
         self.text = text
         self.calls: list[dict] = []
@@ -135,7 +98,7 @@ async def test_extracted_reason_used_directly(reason):
     """4 类具体原因抽到 → 直接作为 cancel_reason，不追问不发消息。"""
     node = make_reason_collect_node(
         gw_with(json.dumps({"reason": reason, "confidence": 0.9},
-                           ensure_ascii=False)))
+                           ensure_ascii=False), task_type="slot_fill"))
     update = await node(dict(BASE_STATE))
     assert update == {"cancel_reason": reason}
 
@@ -143,7 +106,7 @@ async def test_extracted_reason_used_directly(reason):
 @pytest.mark.asyncio
 async def test_fenced_json_is_parsed():
     node = make_reason_collect_node(
-        gw_with('```json\n{"reason": "服务不满", "confidence": 0.85}\n```'))
+        gw_with('```json\n{"reason": "服务不满", "confidence": 0.85}\n```', task_type="slot_fill"))
     update = await node(dict(BASE_STATE))
     assert update == {"cancel_reason": "服务不满"}
 
@@ -151,7 +114,7 @@ async def test_fenced_json_is_parsed():
 @pytest.mark.asyncio
 async def test_unknown_reason_class_treated_as_not_extracted():
     """模型自造类别 → 抽取失败路径（首次 → 问一句）。"""
-    node = make_reason_collect_node(gw_with('{"reason": "不想交", "confidence": 0.9}'))
+    node = make_reason_collect_node(gw_with('{"reason": "不想交", "confidence": 0.9}', task_type="slot_fill"))
     update = await node(dict(BASE_STATE))
     assert "cancel_reason" not in update
     assert update["messages"] == [
@@ -164,7 +127,7 @@ async def test_unknown_reason_class_treated_as_not_extracted():
 @pytest.mark.asyncio
 async def test_first_not_extracted_asks_once_with_fixed_text():
     """模型给"其他"（没抽出具体原因）且未问过 → 固定话术问一句。"""
-    node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.5}'))
+    node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.5}', task_type="slot_fill"))
     update = await node(dict(BASE_STATE))
 
     assert REASON_QUESTION == REASON_QUESTION_EXPECTED
@@ -177,7 +140,7 @@ async def test_first_not_extracted_asks_once_with_fixed_text():
 async def test_asked_once_still_not_extracted_records_other_and_releases():
     """Review Focus 4：问过一次仍抽不到 → cancel_reason="其他"，
     不追问第二次（法定权利）。"""
-    node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.4}'))
+    node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.4}', task_type="slot_fill"))
     update = await node(asked_state())
 
     assert update == {"cancel_reason": "其他"}
@@ -187,7 +150,7 @@ async def test_asked_once_still_not_extracted_records_other_and_releases():
 @pytest.mark.asyncio
 async def test_non_json_output_follows_ask_once_then_other():
     """非 JSON 输出：首次 → 问；问过 → 记"其他"放行。"""
-    node = make_reason_collect_node(gw_with("我觉得用户就是不想交了吧"))
+    node = make_reason_collect_node(gw_with("我觉得用户就是不想交了吧", task_type="slot_fill"))
 
     first = await node(dict(BASE_STATE))
     assert first["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
@@ -199,7 +162,7 @@ async def test_non_json_output_follows_ask_once_then_other():
 @pytest.mark.asyncio
 async def test_gateway_exception_follows_ask_once_then_other():
     """Gateway 异常 → 同样"抽不到"路径：首次问，问过记"其他"，节点不崩。"""
-    node = make_reason_collect_node(RaisingGateway())
+    node = make_reason_collect_node(RaisingGateway(ProviderUnavailableError('gateway broken')))
 
     first = await node(dict(BASE_STATE))
     assert first["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
@@ -214,7 +177,7 @@ async def test_intent_followup_in_messages_does_not_count_as_reason_asked():
     原因采集仍可问自己的第一次。"""
     state = {**BASE_STATE, "messages": [
         {"role": "assistant", "content": "您是想办理退保吗？还是有其他问题？"}]}
-    node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.4}'))
+    node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.4}', task_type="slot_fill"))
     update = await node(state)
     assert "cancel_reason" not in update
     assert update["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
@@ -251,7 +214,7 @@ async def test_slot_fill_span_written_with_attrs(tmp_path):
     reason / confidence / degraded=False。"""
     path = tmp_path / "spans.jsonl"
     node = make_reason_collect_node(
-        gw_with('{"reason": "太贵", "confidence": 0.9}'),
+        gw_with('{"reason": "太贵", "confidence": 0.9}', task_type="slot_fill"),
         collector=JsonlCollector(path))
 
     update = await node(dict(BASE_STATE))
@@ -268,7 +231,7 @@ async def test_slot_fill_span_written_with_attrs(tmp_path):
 async def test_degraded_slot_fill_span_records_degraded_true(tmp_path):
     """Gateway 异常路径：span attrs degraded=True，reason 记最终决定。"""
     path = tmp_path / "spans.jsonl"
-    node = make_reason_collect_node(RaisingGateway(), collector=JsonlCollector(path))
+    node = make_reason_collect_node(RaisingGateway(ProviderUnavailableError('gateway broken')), collector=JsonlCollector(path))
 
     await node(asked_state())
 
@@ -280,7 +243,7 @@ async def test_degraded_slot_fill_span_records_degraded_true(tmp_path):
 
 @pytest.mark.asyncio
 async def test_no_collector_means_no_file(tmp_path):
-    node = make_reason_collect_node(gw_with('{"reason": "太贵", "confidence": 0.9}'))
+    node = make_reason_collect_node(gw_with('{"reason": "太贵", "confidence": 0.9}', task_type="slot_fill"))
     await node(dict(BASE_STATE))
     assert not (tmp_path / "spans.jsonl").exists()
 
