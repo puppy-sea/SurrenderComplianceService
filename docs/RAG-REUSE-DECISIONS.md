@@ -7,14 +7,21 @@
 
 ## Owner 决策（6 项）
 
-| # | 议题 | 决策 |
-|---|------|------|
-| 1 | 向量库 | **Milvus Lite**（本地文件）——数百条话术够用，不做 standalone |
-| 2 | Embedding | **DashScope text-embedding-v3**——无数据出境顾虑 |
-| 3 | 双路召回 | **保留**——为更大量级预留，不算过度设计 |
-| 4 | 四模式搬运 | 见下节 |
-| 5 | 复用策略 | 待定 |
-| 6 | RAG-JMU 仓库 | **并入主项目 rag/ 包**，.env 不带入（已移出 staged） |
+| # | 议题 | 决策 | 修订（2026-12-31 架构顾问评审后） |
+|---|------|------|------|
+| 1 | 向量库 | ~~Milvus Lite~~ | **改为 standalone**（settings 已配 19530，JMU store 改 ≈5 行，基础设施统一）——owner 已同意 |
+| 2 | Embedding | **DashScope text-embedding-v3**——无数据出境顾虑 | 维持；settings 留切换点（dashscope \| local_bge） |
+| 3 | 双路召回 | **保留**——为更大量级预留 | 维持；实现时 filter 下推 + 修 BM25 重建 bug |
+| 4 | 四模式搬运 | 见下节 | temperature=0 不照抄——话术生成按架构文档 §4.1 用 **0.7**（owner 已同意）；0 留给意图/裁判 |
+| 5 | 复用策略 | **渐进式**（owner 定）：rag/ 扁平包先做功能⑤，知识库真开工时再提炼 core+adapters | 铁律：域概念（过滤维度/metadata/兜底文案）收拢在配置或单一模块，不散进逻辑 |
+| 6 | RAG-JMU 仓库 | **并入主项目 rag/ 包**，.env 不带入（已移出 staged） | 复用完成后 JMU 移出主项目目录，保留为面试作品集 |
+| 7 | 基础设施栈 | **Milvus（向量）+ MySQL（持久化）+ ES（关键词）**——owner 确认的栈 | ES 启用时机见下 |
+
+## ES 启用时机（架构顾问建议 + owner 确认栈）
+
+- settings 里 `es_index_compliance_scripts` 保留不动
+- 功能⑤第一版：BM25 路走**进程内 rank_bm25**（数百条毫秒级），ES 不启用
+- 语料上万或需要跨域检索时再启用 ES——启用动作 = 把 retrievers 的 BM25 路从进程内实现换成 ES 查询，接口不变
 
 ---
 
