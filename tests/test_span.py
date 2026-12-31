@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from middleware.span import finish_trace, start_trace, trace_span
+from middleware.span import current_span, finish_trace, start_trace, trace_span
 
 
 def test_span_duration_and_exclusive():
@@ -93,3 +93,55 @@ def test_exclusive_time_excludes_grandchildren():
     # mid.exclusive = mid.duration − leaf.duration
     assert mid.exclusive_ms == pytest.approx(mid.duration_ms - leaf.duration_ms)
     assert leaf.name == "leaf" and mid.children == [leaf]
+
+
+# ─── P0-1: contextvar 用 Token 复位（嵌套/重入不串树）───
+
+
+def test_nested_start_trace_finish_restores_outer():
+    """嵌套 start_trace/finish_trace 后 current_span() 仍返回外层 span
+    （未来功能节点套 Gateway 的场景：内层收表不得把 _current 置 None 破坏外层）"""
+    outer = start_trace("t-outer")
+    inner = start_trace("t-inner")
+    assert current_span() is inner
+    finish_trace(inner)
+    assert current_span() is outer
+    finish_trace(outer)
+    assert current_span() is None
+
+
+def test_nested_trace_inside_child_restores_enclosing_child():
+    """外层 child 里做嵌套 trace：内层收表后恢复的是包裹中的 child span"""
+    outer = start_trace("t-out")
+    with outer.child("outer_step") as step:
+        inner = start_trace("t-in")
+        assert current_span() is inner
+        finish_trace(inner)
+        assert current_span() is step
+    finish_trace(outer)
+    assert current_span() is None
+
+
+def test_child_exit_after_root_finished_restores_pre_entry_state():
+    """重入已 finish 的 root：child 退出后 _current 复位到进入前的值，
+    不停在死树上（旧 bug：set(parent) 把 _current 写回死 root）"""
+    root = start_trace("t-dead")
+    finish_trace(root)
+    with root.child("late"):
+        assert current_span() is not None
+    assert current_span() is None
+
+
+def test_trace_span_after_reentry_does_not_attach_to_dead_root():
+    """重入死树后 @trace_span 不得静默挂到死树上（自建新根）"""
+    root = start_trace("t-zombie")
+    finish_trace(root)
+    with root.child("late"):
+        pass
+
+    @trace_span("solo")
+    def fn():
+        return 42
+
+    assert fn() == 42
+    assert [c.name for c in root.children] == ["late"]  # "solo" 不得出现在死树上

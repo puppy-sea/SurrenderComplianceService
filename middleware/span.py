@@ -25,18 +25,36 @@ import functools
 import inspect
 import time
 import uuid
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# 当前 span（contextvar）：child 进入时 set 为子 span，退出时 set 回父 span。
-# asyncio.Task 创建时拷贝 context → 并发 turn 互不串树。
+# 当前 span（contextvar）：child 进入时 set 为子 span，退出时用捕获的 Token 复位
+# （P0-1：set(value)/set(parent) 的"写回"式恢复在嵌套/重入场景会把 _current 停在
+# 错误的树上——Token 复位精确回滚到 set 之前的值）。asyncio.Task 创建时拷贝
+# context → 并发 turn 互不串树。
 _current: ContextVar = ContextVar("span_current", default=None)
+
+
+def _reset_current(token: Token | None, fallback: Span | None) -> None:
+    """把 ``_current`` 恢复到 set 之前的值。
+
+    优先 ``token`` 复位（精确回滚，嵌套/重入安全）；token 缺失或诞生在别的
+    context（跨任务收表，理论误用）时退化为显式写回 fallback。
+    """
+    if token is None:
+        _current.set(fallback)
+        return
+    try:
+        _current.reset(token)
+    except ValueError:
+        _current.set(fallback)
 
 
 @dataclass
 class Span:
-    """一个嵌套秒表节点。字段与 JSONL 序列化一一对应（to_dict）。"""
+    """一个嵌套秒表节点。数据字段与 JSONL 序列化一一对应（to_dict）；
+    ``token`` 是上下文管理元数据，不进序列化/比较/repr。"""
 
     name: str
     trace_id: str
@@ -45,6 +63,8 @@ class Span:
     children: list[Span] = field(default_factory=list)
     attrs: dict = field(default_factory=dict)
     error: bool = False
+    # start_trace 捕获的 contextvar Token：finish_trace 凭它精确复位（P0-1）
+    token: Token | None = field(default=None, repr=False, compare=False)
 
     @property
     def duration_ms(self) -> float:
@@ -83,22 +103,24 @@ class Span:
 class SpanContext:
     """``span.child(name)`` 返回的上下文管理器。
 
-    进入：创建子 span、挂到父的 children、contextvar set 为子 span。
-    退出（含异常路径）：停表、异常时标 ``error=True``、contextvar set 回父 span、
-    异常原样向上传播。sync（``with``）与 async（``async with``）都支持。
+    进入：创建子 span、挂到父的 children、捕获 Token 后 set 为子 span。
+    退出（含异常路径）：停表、异常时标 ``error=True``、用 Token 把 contextvar
+    复位到进入前的值（P0-1：重入已 finish 的 root 也不会把 _current 停在死树
+    上）、异常原样向上传播。sync（``with``）与 async（``async with``）都支持。
     """
 
     def __init__(self, parent: Span, name: str):
         self.parent = parent
         self.name = name
         self.span: Span | None = None
+        self._token: Token | None = None
 
     def __enter__(self) -> Span:
         span = Span(name=self.name, trace_id=self.parent.trace_id,
                     start=time.perf_counter())
         self.parent.children.append(span)
         self.span = span
-        _current.set(span)
+        self._token = _current.set(span)
         return span
 
     def __exit__(self, exc_type, exc, tb) -> bool:
@@ -108,7 +130,7 @@ class SpanContext:
                 span.error = True
             if span.end is None:
                 span.end = time.perf_counter()
-        _current.set(self.parent)
+        _reset_current(self._token, self.parent)
         return False  # 不吞异常
 
     async def __aenter__(self) -> Span:
@@ -122,9 +144,10 @@ class SpanContext:
 
 
 def start_trace(trace_id: str, name: str = "turn") -> Span:
-    """创建根 span 并 set 到 contextvar。根默认名 "turn"（§0.1 span 树的根）。"""
+    """创建根 span，捕获 Token 后 set 到 contextvar（finish_trace 凭 Token 复位）。
+    根默认名 "turn"（§0.1 span 树的根）。"""
     root = Span(name=name, trace_id=trace_id, start=time.perf_counter())
-    _current.set(root)
+    root.token = _current.set(root)
     return root
 
 
@@ -138,7 +161,9 @@ def finish_trace(span: Span, out_path: Path | None = None) -> None:
     if span.end is None:
         span.end = time.perf_counter()
     if _current.get() is span:
-        _current.set(None)
+        # 只在 _current 确实指向本根时复位：乱序 finish（外层先收）不得
+        # clobber 内层正在使用的 context
+        _reset_current(span.token, None)
     if out_path is not None:
         # 延迟导入：span 核心不在模块级依赖 collector，两个方向都不会成环
         from middleware.collector import JsonlCollector

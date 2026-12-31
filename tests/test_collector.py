@@ -77,6 +77,7 @@ def test_collector_writes_one_jsonl_line_per_trace(tmp_path):
     assert data["trace_id"] == "t-collect"
     assert data["spans"][0]["name"] == "intent"
     assert "wall_ts" in data
+    finish_trace(root)  # 清理：不泄漏全局 contextvar（P0-1 精确复位后泄漏可见）
 
 
 # ─── RED 2: Gateway.generate 产出 span 树 ───
