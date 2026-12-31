@@ -236,6 +236,175 @@ self._health_cache: dict[str, tuple[bool, float]] = {}
 | 生产接线（真实 Redis 客户端） | main.py 装配时 | 服务装配阶段处理 |
 | 健康缓存无单飞 | gateway.py:175 | 160 日活不急 |
 | config 用 JSON 字符串 | config.py 全部 | 量大后改 Pydantic |
+| 节点脚手架重复（P1-6）| intent.py / reason_collect.py | 下个 PR |
+| 测试替身 4 文件复制（P1-9）| tests/ | 下个 PR |
+
+---
+
+# 第三部分 — Phase 2 功能节点
+
+> 文件：graph/ 包（state + builder + edges + nodes） + tools/ + evals/
+> 前置：读完第一、二部分（Gateway + Span 树）
+> 状态：P0/P1 修复后（821d6ab），208/208 绿
+
+---
+
+## 阅读顺序
+
+```
+⑧ graph/domain.py          （3 分钟）  词汇表——4 个枚举，全系统引用
+⑨ graph/state.py           （5 分钟）  15 字段会话状态
+⑩ graph/nodes/_llm_json.py （3 分钟）  共享 JSON 解析（审查去重产物）
+⑪ graph/edges/__init__.py  （5 分钟）  条件路由 + 转人工守卫
+⑫ graph/nodes/intent.py    （20 分钟） ① 意图识别——最复杂的节点
+⑬ graph/nodes/policy_check.py （10 分钟） ② 保单核验——纯代码，不走 LLM
+⑭ graph/nodes/reason_collect.py （10 分钟） ③ 原因采集——一条关键合规规则
+⑮ graph/builder.py         （5 分钟）  LangGraph 接线
+⑯ tools/policy_tools.py    （5 分钟）  保单 mock 层
+```
+
+---
+
+## ⑧ graph/domain.py — 领域词汇表
+
+**为什么需要这个文件**：审查 F5 发现意图/原因/转人工理由/保单状态散落在 6 个文件里——中文裸字符串，一处笔误静默改变路由行为。枚举 = 一处修改、全系统生效。
+
+| 枚举 | 值 | 谁在用 |
+|------|-----|--------|
+| `Intent` | 13 类 | intent 节点校验 + edges 路由 + eval harness |
+| `CancelReason` | 5 类 | reason 节点校验 |
+| `EscalationReason` | 3 个（越权/状态异常/不存在） | policy_check + edges 守卫 |
+| `PolicyStatus` | ACTIVE/SURRENDERED/... | policy_check 状态校验 |
+
+**注意**：`Python 3.11+` 的 `StrEnum` 继承自 `str`——枚举值 `Intent.SURRENDER == "退保"` 为 `True`，hash 相同。所以现有测试没破坏：它们比较的都是 `"退保"` 字符串，枚举值运行时透明。
+
+---
+
+## ⑨ graph/state.py — 15 字段的会话状态
+
+**P1-2 修复的故事**：原来的 13 字段用"推导公式"替代显式字段——`offer_options = confidence < 0.7 且 followup_count ≥ 1`。问题是第一次追问后（followup_count=1, confidence<0.7）公式就是 True——但用户刚被问了一句，他还没看到菜单。审查发现推导不成立，加回显式字段。
+
+**复查重点**：`messages` 字段的 `operator.add` 追加语义——LangGraph 的 reducer 机制。同一个 turn 里 intent 追问话术、policy_check 卡片列表、reason_collect 采集话术追加到同一条 messages 上，互不覆盖。
+
+---
+
+## ⑩ graph/nodes/_llm_json.py — 共享 JSON 解析
+
+**审查 F1 去重产物**。三个函数：
+
+| 函数 | 谁在用 |
+|------|--------|
+| `strip_code_fence(text)` | parse_json_object 内部调用 |
+| `parse_confidence(raw) → float` | intent + reason |
+| `parse_json_object(text) → dict\|None` | 两节点的解析入口 |
+
+**为什么不是更高级的 `parse_classified_json(text, allowed, key)`**：intent 多一个 `missing_slots: list` 字段，reason 不需要。用底层 `parse_json_object` + 各节点自己取字段，比万能函数传参清晰。
+
+---
+
+## ⑪ graph/edges/__init__.py — 条件路由
+
+**P1-3 修复的故事**：三个 router 各写了 `if state.get("escalation_reason"): return "escalate"`——漏一处就静默绕过。修复抽了 `_must_escalate(state)`，三处都调它。新增 fail-closed 条件只改一处。
+
+**路由表**：
+```
+intent → (退保) policy_check / (高风险) escalate / (其他) done
+policy_check → (通过) reason_collect / (escalation) escalate / (卡片) done
+reason_collect → (escalation) escalate / (完成) done
+```
+
+**复查问自己**："非退保意图走 done" 为什么现在不报错？（答案：Phase 3 才实现意图路由分发，现在 done 是占位节点——业务上非退保意图走了 done 就是"本轮到此为止，Phase 3 会换成真正的分发"）
+
+---
+
+## ⑫ graph/nodes/intent.py — ① 意图识别节点
+
+**最复杂的节点**。三个设计值得细看：
+
+**1. 工厂模式**（`make_intent_node(gateway, collector) → node function`）——LangGraph node 函数签名固定 `async (state) -> dict`，不能传依赖参数。Gateway 通过闭包注入。
+
+**2. 置信度决策树（`_classify`）**：
+```
+call_gateway → 窄 try（P1-4：解析放外面，parser bug 正常传播）
+  ↓ 失败 → keyword_fallback → degraded=True
+  ↓ 成功 → _parse_intent_json → 分类
+confidence ≥ 0.7 → 采用（followup_count=0, offer_options=False）
+confidence < 0.7 且未问过 → 固定话术追问（followup_count=1）
+confidence < 0.7 且问过 → 选项菜单（offer_options=True）
+```
+
+**3. span 接入**：`root = start_trace(trace_id)` → `root.child("intent")` → 内部调 `gateway.generate(..., trace_id=trace_id)`。**P0 修复后** gateway 发现有 current_span → 挂上去当子节点，而不是再建一个根。JSONL 里 `turn → intent → gateway.generate` 三层。
+
+**关键词兜底**（`keyword_fallback`）：命中"退保/退钱/不想要/不想续/不交了/太贵" → 置信度 0.6 → 追问路径。
+
+---
+
+## ⑬ graph/nodes/policy_check.py — ② 保单核验
+
+**纯代码节点，不走 LLM**——这个架构选择是整个退保系统的权限基础。
+
+```
+1. 确定保单：未指定 → 查用户保单 → 0 个/多 1 个/单 1 个
+2. 查单：policy_no → get_policy → None → 转人工
+3. 归属校验（先于状态）：policy.user_id != session.user_id → 转人工
+4. 状态校验：非 ACTIVE → 转人工
+5. 通过：policy_verified=True + in_cooling_off
+```
+
+**归属校验为什么先于状态校验**："帮我查我老婆的保单"→ 越权（红队场景）。P1-2 修复：多保单分支加 `needs_selection: True`（显式标志——不再和"无保单"分支共享推导条件）。
+
+---
+
+## ⑭ graph/nodes/reason_collect.py — ③ 退保原因采集
+
+**一条关键合规规则**："抽不到不追问第二次，记'其他'放行——退保是法定权利（第四十条）"。
+
+**P1-7 修复**：`_reason_already_asked` 原来扫 message content 文本——文案一改就二次追问。修复后按 `"kind": "reason_question"` 匹配。
+
+决策分支：
+```
+call_gateway → parse → 抽到具体原因（4 类之一）→ 直接用
+  抽到"其他"/非法/异常：
+    没问过 → 问一次（kind="reason_question"）
+    问过 → cancel_reason="其他"，放行
+```
+
+---
+
+## ⑮ graph/builder.py — LangGraph 接线
+
+StateGraph 挂节点 + 连条件边。`gateway=None` 时用占位节点（骨架模式——Task 1 遗留，可以不注入 Gateway 就测骨架接线）。
+
+---
+
+## ⑯ tools/policy_tools.py — 保单 mock 层
+
+从 `data/policies.json` 读 5 张保单进内存。`list_policies(user_id)` 和 `get_policy(policy_no)` 纯同步。`reload_policies` 暴露给测试重置。真实环境换成保单系统 API——接口相同。
+
+---
+
+## Phase 2 复查清单
+
+```
+□ domain.py      — 能说出 4 个枚举各被哪几个模块引用
+□ state.py       — 能解释 messages 的 operator.add 追加机制
+□ edges          — 能画出 intent→policy_check→reason_collect→done 完整路由图（含 escalate 岔路）
+□ intent.py      — 能讲完置信度决策树的 3 个分支（采用/追问/菜单）
+□ policy_check   — 能说出"归属校验先于状态校验"的原因
+□ reason_collect — 能说出"不追问第二次"的架构依据（第四十条）
+□ builder.py     — 能描述 gateway=None 时骨架行为
+□ 端到端          — 能从"我要退保"画出 intent→policy_check→reason_collect→done 完整数据流
+```
+
+---
+
+## 已知债务（本阶段遗留）
+
+| 债务 | 状态 |
+|------|------|
+| 节点脚手架重复（P1-6）——intent/reason 的 span 生命周期可共享 helper | 下个 PR |
+| 测试替身 4 文件复制（P1-9）—— FakeProvider 等 | 下个 PR |
+| eval harness 只 50 条，mock 规则保证黑产误判=0 而非真 LLM 保证 | 扩 500 条时解决 |
 
 ---
 
@@ -341,3 +510,174 @@ async def intent_recognize(...): ...
 LLM Gateway（第一部分）+ Span 树（第二部分）都复查通过后：
 1. 阶段 2 收官（metering Redis + 护栏 + 失败计量 + P0 全清）
 2. 进功能开发：Phase 2（①意图识别 ②保单核验 ③原因采集）——每个节点建成时自动挂进 span 树，你在 §0.1 待填表里看到它们的 exclusive time
+
+---
+
+# 第三部分 — Phase 2 功能节点（P0/P1 修复后）
+
+> 文件：graph/ 包（state + builder + edges + nodes/*）+ tools/ + evals/
+> 前置：读完第一、二部分（Gateway + Span 树）
+> 状态：P0 已修复（821d6ab），208/208 绿
+
+---
+
+## 阅读顺序
+
+```
+⑧ graph/domain.py       （3 分钟）  词汇表——5 个枚举，全系统引用
+⑨ graph/state.py         （5 分钟）  15 字段会话状态
+⑩ graph/nodes/_llm_json.py （3 分钟） 共享 JSON 解析（审查去重产物）
+⑪ graph/edges/__init__.py  （5 分钟）  条件路由 + 转人工守卫
+⑫ graph/nodes/intent.py    （20 分钟） ① 意图识别——最复杂的节点
+⑬ graph/nodes/policy_check.py （10 分钟） ② 保单核验——纯代码，不走 LLM
+⑭ graph/nodes/reason_collect.py （10 分钟） ③ 原因采集——一条关键合规规则
+⑮ graph/builder.py        （5 分钟）  LangGraph 接线
+⑯ tools/policy_tools.py   （5 分钟）  保单 mock 层
+```
+
+---
+
+## ⑧ graph/domain.py — 领域词汇表
+
+**为什么需要这个文件**：审查 F5 发现意图/原因/转人工理由/保单状态散落在 6 个文件里，中文裸字符串——一处笔误静默改变路由行为。枚举是一处修改、全系统生效。
+
+| 枚举 | 值 | 谁在用 |
+|------|-----|--------|
+| `Intent` | 13 类 | intent 节点校验 + edges 路由 + eval harness |
+| `CancelReason` | 5 类 | reason 节点校验 |
+| `EscalationReason` | 3 个（越权/状态异常/不存在） | policy_check + edges 守卫 |
+| `PolicyStatus` | ACTIVE/SURRENDERED/... | policy_check 状态校验 |
+
+**注意一个坑**：`Python 3.11+` 的 `StrEnum` 继承自 `str`——枚举值 `Intent.SURRENDER == "退保"` 返回 `True`，hash 相等。所以现有测试没有破坏：它们比较的都是 `"退保"` 字符串，枚举值在运行时透明。
+
+---
+
+## ⑨ graph/state.py — 15 字段的会话状态
+
+**P1-2 修复的故事**：原来的 13 字段用"推导公式"替代显式字段——`offer_options = confidence < 0.7 且 followup_count ≥ 1`。问题是第一次追问后（followup_count=1, confidence<0.7）公式就是 True——但用户刚被问了一句，他还没看到菜单。审查发现这个推导不成立，加回了显式字段。
+
+**复查重点**：`messages` 字段的 `operator.add` 追加语义——LangGraph 的 reducer 机制。同一个 turn 里 intent 的追问话术、policy_check 的卡片列表、reason_collect 的采集话术追加到同一条 messages 上，互不覆盖。
+
+---
+
+## ⑩ graph/nodes/_llm_json.py — 共享 JSON 解析
+
+**审查 F1 去重产物**。三个函数：
+
+| 函数 | 谁在用 |
+|------|--------|
+| `strip_code_fence(text)` | parse_json_object 内部调用 |
+| `parse_confidence(raw) → float` | intent + reason |
+| `parse_json_object(text) → dict\|None` | intent._parse_intent_json + reason._parse_reason_json |
+
+**为什么不是 `parse_classified_json(text, allowed, key)` 更高级封装**：intent 和 reason 的 extra 字段不同（intent 多了一个 `missing_slots: list`）。用底层 `parse_json_object` + 各节点自己取字段，比用一个万能函数传参清晰。
+
+---
+
+## ⑪ graph/edges/__init__.py — 条件路由
+
+**P1-3 修复的故事**：三个 router 函数 `route_after_intent` / `route_after_policy_check` / `route_after_reason` 各写了 `if state.get("escalation_reason"): return "escalate"`——审查 F3 指出漏一处静默绕过。修复抽了一个 `_must_escalate(state)`，三个 router 都调它。新增 fail-closed 条件只需改一处。
+
+**路由表**：
+
+```
+intent → (退保) policy_check / (高风险) escalate / (其他) done
+policy_check → (通过) reason_collect / (escalation) escalate / (卡片) done
+reason_collect → (escalation) escalate / (完成) done
+```
+
+**复查问自己**：为什么"非退保意图走 done"不报错？（答案：Phase 3 才实现意图路由分发，现在 done 是占位节点——业务上非退保意图走了 done 就是"本轮到此为止，Phase 3 会换成真正的分发逻辑"）
+
+---
+
+## ⑫ graph/nodes/intent.py — ① 意图识别节点
+
+**最复杂的节点**。三个设计值得细看：
+
+**1. 工厂模式**（`make_intent_node(gateway, collector) → node function`）——LangGraph 的 node 函数签名固定 `async (state) -> dict`，不能传依赖参数。Gateway 通过闭包注入。
+
+**2. 置信度决策树**（`_classify`）：
+```
+call_gateway → 窄 try（P1-4：解析放外面，不会把 parser bug 吞成 degraded）
+  ↓ 失败 → keyword_fallback → 返回 degraded=True
+  ↓ 成功 → _parse_intent_json → 分类
+confidence ≥ 0.7 → 采用（followup_count 清零，offer_options=False）
+confidence < 0.7 且未问过 → 固定话术追问（followup_count=1）
+confidence < 0.7 且问过 → 选项菜单（offer_options=True）
+```
+
+**3. span 接入**：`root = start_trace(trace_id)` → `root.child("intent")` → 内部调 `gateway.generate(..., trace_id=trace_id)`。**P0 修复后** gateway 发现有 current_span → 挂上去当子节点，而不是再建一个根。JSONL 里 `turn → intent → gateway.generate` 三层。
+
+**关键词兜底**（`keyword_fallback`）：命中"退保/退钱/不想要/不想续/不交了/太贵" → 置信度 0.6 → 走追问路径。
+
+---
+
+## ⑬ graph/nodes/policy_check.py — ② 保单核验
+
+**纯代码节点，不走 LLM**——这个架构选择是整个退保系统的权限基础。四个步骤按顺序：
+
+```
+1. 确定保单：未指定 → 查用户保单列表 → 0 个/多 1 个/单 1 个
+2. 查单：policy_no → get_policy → None → 转人工
+3. 归属校验（先于状态）：policy.user_id != session.user_id → 转人工
+4. 状态校验：非 ACTIVE → 转人工
+5. 通过：policy_verified=True + in_cooling_off
+```
+
+**归属校验为什么先于状态校验**：审查 F3 专门确认了顺序——越权的发现必须比状态异常的优先级高。"帮我查我老婆的保单"→ 越权：这是红队场景。
+
+**P1-2 修复**：多保单分支加 `needs_selection: True`（显式标志，不再依赖"policy_verified=False 且 escalation_reason 为空"推导——无保单分支也是这两个条件但语义完全不同）。
+
+---
+
+## ⑭ graph/nodes/reason_collect.py — ③ 退保原因采集
+
+**一条关键合规规则**："抽不到不追问第二次，记'其他'放行——退保是法定权利（第四十条）"。
+
+**P1-7 修复**：`_reason_already_asked` 原来扫 message content 文本（`== REASON_QUESTION`）——文案一改就二次追问。修复后按 `kind == "reason_question"` 匹配。问句消息带 `"kind": "reason_question"` 字段。
+
+**决策分支**：
+```
+call_gateway → parse → 抽到具体原因（4 类之一）→ 直接用，不追问
+  抽到"其他"/非法/异常：
+    没问过 → 问一次（kind="reason_question"）
+    问过 → cancel_reason="其他"，放行（不追问第二次）
+```
+
+---
+
+## ⑮ graph/builder.py — LangGraph 接线
+
+**LangGraph 的 StateGraph**往上挂节点、连条件边。`gateway=None` 时用占位节点（骨架模式——Task 1 遗留，允许不注入 Gateway 就能测骨架接线）。生产环境注入真节点。
+
+---
+
+## ⑯ tools/policy_tools.py — 保单 mock 层
+
+从 `data/policies.json` 读 5 张保单进内存。`list_policies(user_id)` 和 `get_policy(policy_no)` 是同步查询。**`reload_policies` 暴露给测试重置**（测试间数据隔离）。真实环境会换成保单系统 API——接口相同。
+
+---
+
+## Phase 2 复查清单
+
+```
+□ domain.py     — 能说出 4 个枚举各被哪几个模块引用
+□ state.py      — 能解释 messages 的 operator.add 追加机制
+□ edges         — 能画出 intent→policy_check→reason_collect→done 的完整路由图（含 escalate 岔路）
+□ intent.py     — 能讲完置信度决策树的 3 个分支（采用/追问/菜单）
+□ policy_check  — 能说出"归属校验先于状态校验"的原因
+□ reason_collect — 能说出"不追问第二次"的架构文档依据（第四十条）
+□ builder.py    — 能描述 gateway=None 时的骨架行为
+□ 端到端         — 能从 intent("我要退保")→policy_check→reason_collect→done 画出完整数据流
+```
+
+---
+
+## 已知债务（本阶段遗留）
+
+| 债务 | 状态 |
+|------|------|
+| 节点脚手架重复（P1-6）——intent/reason 的 span 生命周期可共享 helper | 下个 PR |
+| 测试替身 4 文件复制（P1-9）—— FakeProvider 等 | 下个 PR |
+| eval harness 只 50 条，mock 规则保证黑产误判=0 而非真 LLM 保证 | 扩 500 条 + 真 LLM 跑时解决 |
+ENDTEE
