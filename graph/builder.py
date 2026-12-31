@@ -1,8 +1,8 @@
-"""build_graph — LangGraph 骨架接线（Task 1）
+"""build_graph — LangGraph 接线（骨架 + 真节点）
 
-骨架阶段节点全部是占位函数（见 graph/nodes/__init__.py），条件边是
-真实现（见 graph/edges/__init__.py）。后续任务逐个把占位换成真节点，
-本文件的接线保持不变。
+条件边是真实现（见 graph/edges/__init__.py）。gateway 未注入时 LLM 节点
+用占位函数（Task 1 骨架行为）；注入后 ① 意图节点换成真实现
+（②③ 随 Task 3/4 落地）。本文件的接线形状保持不变。
 
 checkpoint 策略：build_graph 返回未编译的 StateGraph，由调用方决定
 compile(checkpointer=...)——本阶段测试直接 compile()，多轮会话用
@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 
 from graph.edges import route_after_intent, route_after_policy_check, route_after_reason
 from graph.nodes import (
+    make_intent_node,
     placeholder_done,
     placeholder_escalate,
     placeholder_intent,
@@ -23,8 +24,12 @@ from graph.nodes import (
 from graph.state import SurrenderState
 
 
-def build_graph() -> StateGraph:
-    """组装退保链路骨架：START → intent → policy_check → reason_collect → done。
+def build_graph(gateway=None, collector=None) -> StateGraph:
+    """组装退保链路：START → intent → policy_check → reason_collect → done。
+
+    Args:
+        gateway: LLM Gateway；None 时 LLM 节点退占位（骨架模式）。
+        collector: JsonlCollector；节点 span 落盘用，None 不落盘。
 
     条件边（转人工条件写死在 graph/edges）：
     - intent → 退保: policy_check / 高风险: escalate / 其余: done
@@ -33,7 +38,12 @@ def build_graph() -> StateGraph:
     """
     graph = StateGraph(SurrenderState)
 
-    graph.add_node("intent", placeholder_intent)
+    if gateway is not None:
+        intent_callable = make_intent_node(gateway, collector)
+    else:
+        intent_callable = placeholder_intent
+
+    graph.add_node("intent", intent_callable)
     graph.add_node("policy_check", placeholder_policy_check)
     graph.add_node("reason_collect", placeholder_reason_collect)
     graph.add_node("escalate", placeholder_escalate)

@@ -1,9 +1,9 @@
-"""图节点注册表 — Task 1 骨架阶段全部是占位函数
+"""图节点注册表 — 骨架占位 + 已落地的真节点
 
-后续任务逐个替换为真实现（替换时删除对应占位并从这里 re-export）：
-- Task 2: intent → graph/nodes/intent.py 的 intent_node
-- Task 3: policy_check → graph/nodes/policy_check.py 的 policy_check_node
-- Task 4: reason_collect → graph/nodes/reason_collect.py 的 reason_collect_node
+替换进度（占位在对应任务落地时从 builder 的默认接线里退场）：
+- Task 2: intent 真实现 → graph/nodes/intent.py 的 make_intent_node（工厂注入 Gateway）
+- Task 3: policy_check → graph/nodes/policy_check.py（纯代码）
+- Task 4: reason_collect → graph/nodes/reason_collect.py
 
 escalate / done 的真实现属于 Phase 3（话术生成 / 交接包组装），本阶段保持占位。
 占位函数签名与真实现一致（async，收 SurrenderState 返回增量 dict），
@@ -11,11 +11,12 @@ escalate / done 的真实现属于 Phase 3（话术生成 / 交接包组装）�
 """
 from __future__ import annotations
 
+from graph.nodes.intent import keyword_fallback, make_intent_node
 from graph.state import SurrenderState
 
 
 async def placeholder_intent(state: SurrenderState) -> dict:
-    """占位：不分类、不打 LLM。Task 2 换成 intent_node。"""
+    """占位：不分类、不打 LLM。gateway 未注入时 builder 用它（Task 1 骨架行为）。"""
     return {}
 
 
@@ -37,3 +38,15 @@ async def placeholder_escalate(state: SurrenderState) -> dict:
 async def placeholder_done(state: SurrenderState) -> dict:
     """占位：本轮收口。Phase 3 实现完成话术。"""
     return {}
+
+
+__all__ = [
+    "make_intent_node",
+    "keyword_fallback",
+    "placeholder_intent",
+    "placeholder_policy_check",
+    "placeholder_reason_collect",
+    "placeholder_escalate",
+    "placeholder_done",
+]
+
