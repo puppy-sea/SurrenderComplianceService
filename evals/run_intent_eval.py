@@ -23,11 +23,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-from graph.nodes.intent import make_intent_node
-from llm.models import ChatResult
+# 直接脚本运行兜底：``python evals/run_intent_eval.py``（不经 -m）时 Python
+# 只把 evals/ 放进 sys.path，仓库根不在里面 → import graph 会
+# ModuleNotFoundError。以模块方式导入（pytest / python -m）时
+# __package__ 非空，本块不执行，行为不变。
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parent.parent)
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from graph.nodes.intent import make_intent_node  # noqa: E402
+from llm.models import ChatResult  # noqa: E402
 
 EVAL_FILE = Path(__file__).resolve().parent / "intent_eval.jsonl"
 

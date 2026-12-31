@@ -181,3 +181,32 @@ def test_main_exits_1_when_veto_positive(monkeypatch):
     monkeypatch.setattr("evals.run_intent_eval.run_eval",
                         lambda n=None: veto_result)
     assert main() == 1
+
+
+# ─── 直接脚本调用（不经 python -m）───
+
+
+def test_script_runs_directly_from_repo_root():
+    """``python evals/run_intent_eval.py``（无 -m）从项目根可跑：
+    脚本自己把仓库根补进 sys.path，exit 0 且输出完整报告。
+
+    背景修复：直接跑脚本时 Python 只把 evals/ 加进 sys.path，
+    import graph 会 ModuleNotFoundError。"""
+    import os
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    script = repo_root / "evals" / "run_intent_eval.py"
+    # 子进程 stdout 固定 UTF-8：中文报告 + ✓ 符号在任意 Windows 代码页下稳定
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    proc = subprocess.run(
+        [sys.executable, str(script), "--n", "5"],
+        cwd=repo_root, capture_output=True, text=True,
+        encoding="utf-8", env=env, timeout=120,
+    )
+    assert proc.returncode == 0, (
+        f"直接脚本调用应 exit 0，实际 {proc.returncode}\n"
+        f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+    assert "accuracy" in proc.stdout
+    assert "一票否决" in proc.stdout
