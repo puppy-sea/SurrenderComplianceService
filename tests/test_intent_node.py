@@ -35,6 +35,7 @@ from tests.gateway_fakes import (
     cloud_target,
     gw_with,
     make_gateway,
+    read_spans,
 )
 
 BASE_STATE = {
@@ -63,11 +64,6 @@ class RecordingGateway:
         self.calls.append({"prompt": prompt, "task_type": task_type,
                            "deadline": deadline, "trace_id": trace_id})
         return chat(self.text)
-
-
-def read_spans(path) -> list[dict]:
-    return [json.loads(line) for line in
-            path.read_text(encoding="utf-8").strip().splitlines() if line]
 
 
 # ─── prompt：六段式雏形 ───
@@ -346,3 +342,31 @@ async def test_build_graph_without_gateway_keeps_placeholder():
     async for chunk in app.astream(dict(BASE_STATE), stream_mode="updates"):
         names.extend(chunk.keys())
     assert names == ["intent", "done"]
+
+
+# ═══════════════════════════════════════════════════
+# P0-1: span 树不裂——一次 LLM 调用一行 JSONL（审查发现：节点自建根
+# + gateway 又自建根 → 双行。修复后 gateway 挂到当前 span 下。）
+# ═══════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+async def test_one_llm_call_one_jsonl_row(tmp_path):
+    """intent 节点 + collector → 恰好一行 JSONL，且 intent 的 children
+    包含 gateway.generate（gateway 挂到节点根下，不是另开一根）。"""
+    path = tmp_path / "spans.jsonl"
+    gateway = gw_with('{"intent": "退保", "confidence": 0.95, '
+                       '"missing_slots": ["policy_no"]}')
+    node = make_intent_node(gateway, collector=JsonlCollector(path))
+    update = await node(dict(BASE_STATE))
+    assert update["intent"] == "退保"
+
+    rows = read_spans(path)
+    assert len(rows) == 1, f"expected 1 JSONL row, got {len(rows)}: {rows}"
+    turn = rows[0]
+    assert turn["name"] == "turn"
+    (intent_span,) = turn["children"]
+    assert intent_span["name"] == "intent"
+    children = [c["name"] for c in intent_span.get("children", [])]
+    assert "gateway.generate" in children, (
+        f"gateway.generate should be a child of intent span, "
+        f"got {children}")

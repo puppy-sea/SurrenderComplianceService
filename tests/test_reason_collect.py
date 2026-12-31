@@ -33,6 +33,7 @@ from tests.gateway_fakes import (
     cloud_target,
     gw_with,
     make_gateway,
+    read_spans,
 )
 
 REASON_QUESTION_EXPECTED = "方便说一下为什么想退吗？"
@@ -67,11 +68,6 @@ def asked_state(**extra):
             "messages": [{"role": "assistant", "content": REASON_QUESTION,
                          "kind": "reason_question"}],
             **extra}
-
-
-def read_spans(path) -> list[dict]:
-    return [json.loads(line) for line in
-            path.read_text(encoding="utf-8").strip().splitlines() if line]
 
 
 # ─── prompt ───

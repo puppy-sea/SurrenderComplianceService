@@ -1,8 +1,9 @@
 """共享测试替身 —— 供 intent/reason/policy/eval 模块复用（审查 #9）
 
 每个测试文件不再各自定义 FakeProvider / make_gateway / cloud_target / chat /
-gw_with / RaisingGateway，从这里导入即可。
+gw_with / RaisingGateway / read_spans，从这里导入即可。
 """
+import json
 from unittest.mock import AsyncMock
 
 from llm.gateway import LLMGateway
@@ -68,3 +69,9 @@ def gw_with(text: str, task_type: str = "intent") -> LLMGateway:
         {task_type: [cloud_target("cloud-fast")]},
         {"cloud-fast": FakeProvider(generate_result=chat(text))},
     )
+
+
+def read_spans(path) -> list[dict]:
+    """读 JSONL span 文件，每行一个 dict。"""
+    return [json.loads(line) for line in
+            path.read_text(encoding="utf-8").strip().splitlines() if line]
