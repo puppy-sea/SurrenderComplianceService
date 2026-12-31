@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import logging
-import time
 import uuid
 
 from middleware.collector import JsonlCollector
@@ -26,6 +25,7 @@ from middleware.span import finish_trace, start_trace
 
 from graph.nodes._llm_json import parse_json_object, parse_confidence, strip_code_fence
 from graph.nodes.prompts.intent import INTENT_CLASSES, build_intent_prompt
+from graph.nodes.run_llm_step import run_llm_step
 from graph.state import SurrenderState
 
 logger = logging.getLogger(__name__)
@@ -110,16 +110,8 @@ async def _classify(gateway, state: SurrenderState, user_input: str,
                     trace_id: str) -> tuple[dict, bool]:
     """调用 Gateway 并做置信度决策。返回 (状态增量, degraded)。"""
     prompt = build_intent_prompt(user_input)
-    deadline = time.time() + INTENT_DEADLINE_SECONDS
-
-    # Gateway 契约：provider 故障不外抛、返回兜底文本；这里兜一层
-    # gateway 对象自身异常（bug / 契约外）→ 记 warning、走兜底，不让节点崩。
-    result = None
-    try:
-        result = await gateway.generate(prompt, task_type="intent",
-                                        deadline=deadline, trace_id=trace_id)
-    except Exception:
-        logger.warning("intent: gateway.generate failed", exc_info=True)
+    result, degraded = await run_llm_step(gateway, prompt, "intent",
+                                          INTENT_DEADLINE_SECONDS, trace_id)
 
     parsed = None if result is None else _parse_intent_json(result.text)
 

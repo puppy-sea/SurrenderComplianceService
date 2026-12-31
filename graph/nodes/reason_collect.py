@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import logging
-import time
 import uuid
 
 from middleware.collector import JsonlCollector
@@ -26,6 +25,7 @@ from middleware.span import finish_trace, start_trace
 
 from graph.nodes._llm_json import parse_json_object, parse_confidence
 from graph.nodes.prompts.reason import REASON_CLASSES, build_reason_prompt
+from graph.nodes.run_llm_step import run_llm_step
 from graph.state import SurrenderState
 
 logger = logging.getLogger(__name__)
@@ -90,16 +90,10 @@ async def _extract(gateway, user_input: str, asked: bool,
     degraded）单独走，不进 state。
     """
     prompt = build_reason_prompt(user_input)
-    deadline = time.time() + REASON_DEADLINE_SECONDS
-
-    parsed = None
-    try:
-        result = await gateway.generate(prompt, task_type="slot_fill",
-                                        deadline=deadline, trace_id=trace_id)
-    except Exception:
-        logger.warning("reason_collect: gateway.generate failed", exc_info=True)
-    else:
-        parsed = _parse_reason_json(result.text)
+    result, gateway_degraded = await run_llm_step(gateway, prompt, "slot_fill",
+                                                  REASON_DEADLINE_SECONDS,
+                                                  trace_id)
+    parsed = None if result is None else _parse_reason_json(result.text)
 
     if parsed is not None and parsed["reason"] != "其他":
         # 抽到 → 直接用（法定权利，不追问）
@@ -111,8 +105,8 @@ async def _extract(gateway, user_input: str, asked: bool,
         # 模型合法地回答"其他"：抽不出，但不是 LLM 故障
         degraded, confidence = False, parsed["confidence"]
     else:
-        # LLM 路径失败：异常 / 非 JSON / 自造类别
-        degraded, confidence = True, 0.0
+        # LLM 路径失败（异常 / 非 JSON / 自造类别 / 网关返回 None）
+        degraded, confidence = gateway_degraded, 0.0
 
     if not asked:
         # 没问过 → 问一次
