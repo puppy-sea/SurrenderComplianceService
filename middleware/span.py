@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import json
 import time
 import uuid
 from contextvars import ContextVar
@@ -132,44 +131,23 @@ def start_trace(trace_id: str, name: str = "turn") -> Span:
 def finish_trace(span: Span, out_path: Path | None = None) -> None:
     """停根表并清理 contextvar。
 
-    out_path 给定则追加写一行 JSONL（一个 turn 一行，格式见 _trace_line）；
-    不给则只停表。行为上"完成一条 trace"与"落盘"解耦，落不落盘由调用方决定。
+    out_path 给定则追加写一行 JSONL（一个 turn 一行，格式由
+    ``middleware.collector.JsonlCollector`` 唯一持有）；不给则只停表。
+    行为上"完成一条 trace"与"落盘"解耦，落不落盘由调用方决定。
     """
     if span.end is None:
         span.end = time.perf_counter()
     if _current.get() is span:
         _current.set(None)
     if out_path is not None:
-        _write_jsonl(span, out_path)
+        # 延迟导入：span 核心不在模块级依赖 collector，两个方向都不会成环
+        from middleware.collector import JsonlCollector
+        JsonlCollector(out_path).write(span)
 
 
 def current_span() -> Span | None:
     """取 contextvar 里的当前 span（无活动 trace 时为 None）。"""
     return _current.get()
-
-
-def _trace_line(span: Span) -> dict:
-    """一个 turn 一行 JSONL 的载荷。
-
-    根 span 以行级的 trace_id / name / total_ms 表示（根不进 spans），
-    子树递归序列化在 spans —— 保层级、聚合时再展平。
-    """
-    return {
-        "trace_id": span.trace_id,
-        "name": span.name,
-        "wall_ts": time.time(),
-        "total_ms": round(span.duration_ms, 3),
-        "spans": [c.to_dict() for c in span.children],
-    }
-
-
-def _write_jsonl(span: Span, out_path: Path) -> None:
-    """追加一行 JSONL（UTF-8，目录不存在则创建）。"""
-    out_path = Path(out_path)
-    if out_path.parent != Path("."):
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-    with out_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(_trace_line(span), ensure_ascii=False) + "\n")
 
 
 # ─── AOP 装饰器 ───
