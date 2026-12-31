@@ -53,6 +53,49 @@
 | metadata: doc_id/doc_name/section/clause | metadata: script_id/category/stage/insurance_type/version |
 | 硬过滤：无 | 硬过滤：insurance_type + stage + version（Milvus expr filter） |
 
+---
+
+## 包结构设计（2026-12-31 补充：core + adapters 分层）
+
+> 背景：owner 未来要搭个人知识库（读书笔记/思考），知识域会持续增加。
+> 决策：rag/ 包从第一天按 core（领域无关）+ adapters（领域相关）分层——
+> "one adapter = hypothetical seam, two = real"：功能⑤话术库 + 未来知识库是两个真实用例，缝是真实的。
+
+```
+rag/
+├── core/                        # 领域无关——一次编写处处复用
+│   ├── embeder.py               #   EmbeddingClient——provider 可配置（dashscope | local_bge）
+│   ├── store.py                 #   VectorStore——Milvus 封装，uri 从 settings 读，upsert/search(expr)
+│   ├── retrievers.py            #   HybridRetriever——双路融合（索引建一次），融合分只排序
+│   ├── qa.py                    #   QAAssembler——prompt 组装 + 双短路（空/低分，阈值用原始 COSINE）+ 出站校验钩子
+│   └── pipeline.py              #   RagPipeline——离线：load→split→embed→store；在线：retrieve→fuse→assemble
+├── adapters/                    # 领域相关——每个知识域一个
+│   ├── base.py                  #   DomainAdapter 抽象接口（缝的定义）
+│   ├── compliance/adapter.py    #   功能⑤话术库：loader(JSON) + 过滤(险种/阶段/版本) + 兜底(模板)
+│   └── books/                   #   未来知识库：占位，真开工时实现
+└── README.md                    #   模式来源注明：双路融合/空短路/分词停用词 来自练习项目 RAG-JMU
+```
+
+### DomainAdapter 接口（缝的 5 个方法）
+
+| 方法 | 语义 | 话术库（功能⑤） | 知识库（未来） |
+|------|------|----------------|--------------|
+| `load()` | 数据源读取 + metadata 抽取 | compliance_scripts.json | 书籍/笔记文件 |
+| `split(docs)` | 切分策略 | 按条目（不切长文） | 按标题章节（MarkdownHeaderTextSplitter） |
+| `filter_expr(q_ctx)` | Milvus expr 硬过滤维度 | insurance_type + stage + version | 书名 + 类型(笔记/原文) + 日期 |
+| `boost_rules()` | 出处加权 | 无 | 我的笔记 > 书原文 |
+| `fallback(q_ctx)` | 未命中/低分兜底 | 人工审核标准模板 | "未找到相关内容" + 建议 |
+
+### 设计原则
+
+1. **core 不 import 任何域**——core 只认识 DomainAdapter 接口
+2. **每个域一个 Milvus collection**（compliance_scripts / books_notes），同一实例
+3. **阈值判定用向量路原始 COSINE 分**（core 职责），融合分只排序
+4. **两个待拍板项不影响此结构**：Milvus Lite vs standalone（store.py 的 uri 来自 settings，两者皆可）；temperature（Gateway 配置，不在 rag 包）
+5. **books adapter 不现在实现**——只留占位。真开工时新增 loader + filter 维度，core 一行不动
+
+---
+
 ## 待办（实现功能⑤时）
 
 1. 编造扩充话术数据（owner 要求：从 6 条编造到数百条量级）
