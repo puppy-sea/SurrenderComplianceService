@@ -146,14 +146,17 @@ def test_route_after_policy_check_table():
 
 @pytest.mark.asyncio
 async def test_surrender_flow_reaches_reason_collect_when_verified():
-    """退保 + 核验通过（预置 policy_verified）→ 走到 reason_collect。"""
-    nodes = await _run_nodes({**BASE_STATE, "intent": "退保", "policy_verified": True})
+    """退保 + 指定保单（user_001 的 ACTIVE 单）核验通过 → 走到 reason_collect。
+
+    Task 3 后 policy_check 是真节点：核验结果由节点写入，不再接受预置。"""
+    nodes = await _run_nodes({**BASE_STATE, "intent": "退保",
+                              "policy_no": "POL202401001234"})
     assert nodes == ["intent", "policy_check", "reason_collect", "done"]
 
 
 @pytest.mark.asyncio
 async def test_surrender_flow_awaits_selection_when_policy_not_verified():
-    """退保 + 占位核验未置 policy_verified → 本轮在核验后结束（等用户选卡）。"""
+    """退保 + 未指定保单 + user_001 多保单 → 卡片选择状态，本轮在核验后结束。"""
     nodes = await _run_nodes({**BASE_STATE, "intent": "退保"})
     assert nodes == ["intent", "policy_check", "done"]
 

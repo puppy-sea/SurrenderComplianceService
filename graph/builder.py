@@ -1,8 +1,8 @@
 """build_graph — LangGraph 接线（骨架 + 真节点）
 
-条件边是真实现（见 graph/edges/__init__.py）。gateway 未注入时 LLM 节点
-用占位函数（Task 1 骨架行为）；注入后 ① 意图节点换成真实现
-（②③ 随 Task 3/4 落地）。本文件的接线形状保持不变。
+条件边是真实现（见 graph/edges/__init__.py）。② 保单核验是纯代码节点，
+无条件接线；gateway 未注入时 LLM 节点（①③）用占位函数（Task 1 骨架
+行为），注入后换真实现。本文件的接线形状保持不变。
 
 checkpoint 策略：build_graph 返回未编译的 StateGraph，由调用方决定
 compile(checkpointer=...)——本阶段测试直接 compile()，多轮会话用
@@ -18,9 +18,9 @@ from graph.nodes import (
     placeholder_done,
     placeholder_escalate,
     placeholder_intent,
-    placeholder_policy_check,
     placeholder_reason_collect,
 )
+from graph.nodes.policy_check import policy_check_node
 from graph.state import SurrenderState
 
 
@@ -44,7 +44,7 @@ def build_graph(gateway=None, collector=None) -> StateGraph:
         intent_callable = placeholder_intent
 
     graph.add_node("intent", intent_callable)
-    graph.add_node("policy_check", placeholder_policy_check)
+    graph.add_node("policy_check", policy_check_node)
     graph.add_node("reason_collect", placeholder_reason_collect)
     graph.add_node("escalate", placeholder_escalate)
     graph.add_node("done", placeholder_done)

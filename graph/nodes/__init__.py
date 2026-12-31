@@ -1,8 +1,8 @@
 """图节点注册表 — 骨架占位 + 已落地的真节点
 
-替换进度（占位在对应任务落地时从 builder 的默认接线里退场）：
+替换进度：
 - Task 2: intent 真实现 → graph/nodes/intent.py 的 make_intent_node（工厂注入 Gateway）
-- Task 3: policy_check → graph/nodes/policy_check.py（纯代码）
+- Task 3: policy_check 真实现 → graph/nodes/policy_check.py（纯代码，无条件接线）
 - Task 4: reason_collect → graph/nodes/reason_collect.py
 
 escalate / done 的真实现属于 Phase 3（话术生成 / 交接包组装），本阶段保持占位。
@@ -12,16 +12,12 @@ escalate / done 的真实现属于 Phase 3（话术生成 / 交接包组装）�
 from __future__ import annotations
 
 from graph.nodes.intent import keyword_fallback, make_intent_node
+from graph.nodes.policy_check import policy_check_node
 from graph.state import SurrenderState
 
 
 async def placeholder_intent(state: SurrenderState) -> dict:
     """占位：不分类、不打 LLM。gateway 未注入时 builder 用它（Task 1 骨架行为）。"""
-    return {}
-
-
-async def placeholder_policy_check(state: SurrenderState) -> dict:
-    """占位：不校验归属/状态。Task 3 换成 policy_check_node。"""
     return {}
 
 
@@ -43,10 +39,11 @@ async def placeholder_done(state: SurrenderState) -> dict:
 __all__ = [
     "make_intent_node",
     "keyword_fallback",
+    "policy_check_node",
     "placeholder_intent",
-    "placeholder_policy_check",
     "placeholder_reason_collect",
     "placeholder_escalate",
     "placeholder_done",
 ]
+
 
