@@ -14,6 +14,7 @@ from llm.masker import PromptMasker
 from llm.metering import LLMCallRecord, MeteringStore
 from llm.models import ChatResult, ProviderType, RouteTarget, SensitivityLevel
 from llm.provider import (
+    MalformedResponseError,
     ProviderFatalError,
     ProviderRetryableError,
     ProviderUnavailableError,
@@ -394,3 +395,160 @@ async def test_retryable_error_fails_over_to_backup():
     primary.generate.assert_awaited_once()
     backup.generate.assert_awaited_once_with("我要退保", "backup-model")
     assert gateway._health_cache["primary"][0] is False
+
+
+# ─── RED 16: 主备切换的中间失败也计量 ───
+
+
+async def test_failed_candidate_is_metered_before_failover():
+    """主 provider 失败 → 失败本身也记一条 LLMCallRecord（status != "success"，
+    tokens=0、cost_fen=0），随后成功的调用再记一条 success 记录"""
+    primary = FakeProvider(generate_error=ProviderUnavailableError("primary is down"))
+    backup = FakeProvider()
+    gateway = make_gateway(
+        {
+            "intent": [
+                cloud_target("primary", model_name="primary-model", priority=1),
+                cloud_target("backup", model_name="backup-model", priority=2),
+            ]
+        },
+        {"primary": primary, "backup": backup},
+    )
+
+    with patch.object(gateway.metering_store, "record") as record:
+        result = await gateway.generate("我要退保", "intent")
+
+    assert result.provider == "test"  # backup 的返回值
+    assert record.call_count == 2      # 失败一条 + 成功一条
+
+    failure = record.call_args_list[0].args[0]
+    assert isinstance(failure, LLMCallRecord)
+    assert failure.status == "unavailable"
+    assert failure.provider == "primary"
+    assert failure.model_name == "primary-model"
+    assert failure.task_type == "intent"
+    assert failure.prompt_tokens == 0
+    assert failure.completion_tokens == 0
+    assert failure.cost_fen == 0
+    assert failure.retry_count == 0
+    assert failure.trace_id
+
+    success = record.call_args_list[1].args[0]
+    assert success.status == "success"
+    assert success.provider == "test"
+
+
+# ─── RED 17: 失败 status 按异常类型映射 ───
+
+
+async def test_failure_status_is_mapped_from_exception_type():
+    """异常类型 → status：retryable / fatal / unavailable / malformed"""
+    cases = [
+        (ProviderRetryableError("429"), "retryable"),
+        (ProviderFatalError("401"), "fatal"),
+        (ProviderUnavailableError("503"), "unavailable"),
+        (TimeoutError("timeout"), "unavailable"),
+        (MalformedResponseError("bad json"), "malformed"),
+    ]
+    for exc, expected_status in cases:
+        provider = FakeProvider(generate_error=exc)
+        gateway = make_gateway({"intent": [cloud_target("only")]}, {"only": provider})
+
+        with patch.object(gateway.metering_store, "record") as record:
+            result = await gateway.generate("你好", "intent")
+
+        assert result.provider == "fallback", (
+            f"{type(exc).__name__} 单候选失败应走兜底"
+        )
+        record.assert_called_once()
+        metered = record.call_args.args[0]
+        assert metered.status == expected_status, (
+            f"{type(exc).__name__} → status 应为 {expected_status}，"
+            f"实际 {metered.status!r}"
+        )
+
+
+# ─── RED 18: health_check 失败/抛异常 → 记 unavailable ───
+
+
+async def test_unhealthy_provider_failure_is_metered():
+    """health_check 返回 False → 记一条 status="unavailable"（generate 没被调）"""
+    provider = FakeProvider(healthy=False)
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]}, {"cloud-fast": provider})
+
+    with patch.object(gateway.metering_store, "record") as record:
+        result = await gateway.generate("你好", "intent")
+
+    assert result.provider == "fallback"
+    provider.generate.assert_not_awaited()
+    record.assert_called_once()
+    metered = record.call_args.args[0]
+    assert metered.status == "unavailable"
+    assert metered.provider == "cloud-fast"
+    assert metered.task_type == "intent"
+
+
+async def test_health_check_exception_failure_is_metered():
+    """health_check 抛异常 → 同样记一条 status="unavailable" 的失败记录"""
+    provider = FakeProvider(healthy=True)
+    provider.health_check = AsyncMock(side_effect=Exception("health endpoint down"))
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]}, {"cloud-fast": provider})
+
+    with patch.object(gateway.metering_store, "record") as record:
+        result = await gateway.generate("你好", "intent")
+
+    assert result.provider == "fallback"
+    provider.generate.assert_not_awaited()
+    record.assert_called_once()
+    assert record.call_args.args[0].status == "unavailable"
+
+
+# ─── RED 19: 失败记录的 retry_count 随候选序号递增 ───
+
+
+async def test_failure_records_retry_count_increases_per_candidate():
+    """两个候选都失败：第 1 条失败记录 retry_count=0，第 2 条 retry_count=1"""
+    primary = FakeProvider(generate_error=ProviderRetryableError("429"))
+    backup = FakeProvider(generate_error=TimeoutError("timeout"))
+    gateway = make_gateway(
+        {
+            "intent": [
+                cloud_target("primary", model_name="m1", priority=1),
+                cloud_target("backup", model_name="m2", priority=2),
+            ]
+        },
+        {"primary": primary, "backup": backup},
+    )
+
+    with patch.object(gateway.metering_store, "record") as record:
+        result = await gateway.generate("你好", "intent")
+
+    assert result.provider == "fallback"
+    assert record.call_count == 2
+    assert record.call_args_list[0].args[0].retry_count == 0
+    assert record.call_args_list[1].args[0].retry_count == 1
+
+
+# ─── RED 20: 成功记录的 retry_count = 之前失败的候选数 ───
+
+
+async def test_success_after_failure_carries_retry_count():
+    """主失败备成功 → 成功记录 retry_count=1（之前失败过 1 个候选）"""
+    primary = FakeProvider(generate_error=ProviderRetryableError("429"))
+    backup = FakeProvider()
+    gateway = make_gateway(
+        {
+            "intent": [
+                cloud_target("primary", model_name="primary-model", priority=1),
+                cloud_target("backup", model_name="backup-model", priority=2),
+            ]
+        },
+        {"primary": primary, "backup": backup},
+    )
+
+    with patch.object(gateway.metering_store, "record") as record:
+        await gateway.generate("我要退保", "intent")
+
+    success = record.call_args_list[-1].args[0]
+    assert success.status == "success"
+    assert success.retry_count == 1
