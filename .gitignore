@@ -9,6 +9,6 @@ dist/
 .idea/
 .vscode/
 *.dbskills/
-superpowers/
-skills/
-superpowers/
+/superpowers/
+/skills/
+/superpowers/
