@@ -27,7 +27,9 @@ from graph.state import SurrenderState
 EXPECTED_FIELDS = {
     "session_id", "user_id", "user_input", "intent", "confidence",
     "missing_slots", "policy_no", "policy_verified", "in_cooling_off",
-    "cancel_reason", "followup_count", "escalation_reason", "messages",
+    "cancel_reason", "followup_count", "escalation_reason",
+    "offer_options", "needs_selection",
+    "messages",
 }
 
 BASE_STATE = {"session_id": "sess-1", "user_id": "user_001", "user_input": "你好"}
@@ -45,11 +47,11 @@ async def _run_nodes(state: dict) -> list[str]:
 # ─── State schema ───
 
 
-def test_surrender_state_has_exactly_13_fields():
-    """SurrenderState 恰好 13 字段，名字与 plan 接口一一对应。"""
+def test_surrender_state_has_all_expected_fields():
+    """SurrenderState 字段与 plan 接口对应（含审查后新增的 offer_options / needs_selection）。"""
     annotations = set(SurrenderState.__annotations__)
     assert annotations == EXPECTED_FIELDS
-    assert len(EXPECTED_FIELDS) == 13
+    assert len(EXPECTED_FIELDS) == 15
 
 
 def test_messages_channel_is_append_reducer():

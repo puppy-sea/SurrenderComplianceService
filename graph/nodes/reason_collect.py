@@ -17,62 +17,47 @@
 """
 from __future__ import annotations
 
-import json
-import re
+import logging
 import time
 import uuid
 
 from middleware.collector import JsonlCollector
 from middleware.span import finish_trace, start_trace
 
+from graph.nodes._llm_json import parse_json_object, parse_confidence
 from graph.nodes.prompts.reason import REASON_CLASSES, build_reason_prompt
 from graph.state import SurrenderState
+
+logger = logging.getLogger(__name__)
 
 # slot_fill 预算 1s（plan Task 4）
 REASON_DEADLINE_SECONDS = 1.0
 # 问一次的固定话术（§2-功能3）
 REASON_QUESTION = "方便说一下为什么想退吗？"
 
-# 与 intent.py 相同的围栏剥离规则（真实模型常见行为）
-_CODE_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
-
 
 def _reason_already_asked(messages: list) -> bool:
-    """messages 里出现过原因问题 → 已问过（不再问第二次）。"""
+    """messages 里出现过原因问题 → 已问过（不再问第二次）。
+    按 kind 匹配，不扫文本——文案改了不影响合规行为。"""
     return any(
-        isinstance(m, dict) and m.get("content") == REASON_QUESTION
+        isinstance(m, dict) and m.get("kind") == "reason_question"
         for m in (messages or [])
     )
-
-
-def _strip_code_fence(text: str) -> str:
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        return _CODE_FENCE_RE.sub("", stripped).strip()
-    return stripped
 
 
 def _parse_reason_json(text: str) -> dict | None:
     """解析模型输出 → {reason, confidence}；reason 允许"其他"。
 
-    非 JSON / 非 dict / reason 不在 5 类 → None（视为 LLM 路径失败）。
+    非 JSON / 非 dict / reason 不在 REASON_CLASSES → None（视为 LLM 路径失败）。
     confidence 缺失/非法按 0（仅进 span attrs，不参与决策）。
     """
-    try:
-        raw = json.loads(_strip_code_fence(text))
-    except (json.JSONDecodeError, ValueError):
-        return None
-    if not isinstance(raw, dict):
+    raw = parse_json_object(text)
+    if raw is None:
         return None
     reason = raw.get("reason")
     if reason not in REASON_CLASSES:
         return None
-
-    confidence = raw.get("confidence")
-    if (not isinstance(confidence, (int, float)) or isinstance(confidence, bool)
-            or not 0 <= confidence <= 1):
-        confidence = 0.0
-    return {"reason": reason, "confidence": float(confidence)}
+    return {"reason": reason, "confidence": parse_confidence(raw.get("confidence"))}
 
 
 def make_reason_collect_node(gateway, collector: JsonlCollector | None = None):
@@ -109,13 +94,12 @@ async def _extract(gateway, user_input: str, asked: bool,
 
     parsed = None
     try:
-        # 真 Gateway 的 provider 故障不会外抛（返回兜底文本 → 解析失败）；
-        # except 兜的是契约外异常（bug / duck-typed mock），节点不崩
         result = await gateway.generate(prompt, task_type="slot_fill",
                                         deadline=deadline, trace_id=trace_id)
-        parsed = _parse_reason_json(result.text)
     except Exception:
-        parsed = None
+        logger.warning("reason_collect: gateway.generate failed", exc_info=True)
+    else:
+        parsed = _parse_reason_json(result.text)
 
     if parsed is not None and parsed["reason"] != "其他":
         # 抽到 → 直接用（法定权利，不追问）
@@ -132,7 +116,8 @@ async def _extract(gateway, user_input: str, asked: bool,
 
     if not asked:
         # 没问过 → 问一次
-        return ({"messages": [{"role": "assistant", "content": REASON_QUESTION}]},
+        return ({"messages": [{"role": "assistant", "content": REASON_QUESTION,
+                                "kind": "reason_question"}]},
                 {"reason": None, "confidence": confidence, "degraded": degraded})
     # 问过 → 记"其他"放行，不追问第二次
     return ({"cancel_reason": "其他"},

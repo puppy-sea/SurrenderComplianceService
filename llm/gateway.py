@@ -24,7 +24,7 @@ from llm.provider import (
 )
 from llm.router import RuleRouter
 from middleware.collector import JsonlCollector
-from middleware.span import Span, finish_trace, start_trace
+from middleware.span import Span, current_span, finish_trace, start_trace
 
 logger = logging.getLogger(__name__)
 
@@ -103,21 +103,23 @@ class LLMGateway:
         if trace_id is None:
             trace_id = uuid.uuid4().hex
 
-        # span 接入（观测库第一个使用者）：整个 generate 被两层 span 包住 ——
-        # turn（根）→ gateway.generate。成功/兜底都在返回前把
-        # task_type / provider / model / latency_ms 挂到 gateway.generate 的 attrs；
-        # 异常路径 span 仍记录（error=True）且异常原样向上抛。
-        # collector=None 时 finish_trace 不落盘，行为与接入前一致。
-        root = start_trace(trace_id)
+        # span 接入（观测库第一个使用者）：有外层 span（功能节点自建的 turn 根）
+        # 就挂上去当子节点；没有才自建根（单独调用场景，测试兼容）。
+        # 两层 span：turn（根）→ gateway.generate。
+        parent = current_span()
+        own_root = parent is None
+        root = start_trace(trace_id) if own_root else parent
         try:
             with root.child("gateway.generate") as gw_span:
                 return await self._generate_inner(prompt, task_type, deadline,
                                                   trace_id, gw_span)
         finally:
-            finish_trace(
-                root,
-                out_path=self.collector.path if self.collector is not None else None,
-            )
+            if own_root:
+                finish_trace(
+                    root,
+                    out_path=self.collector.path if self.collector is not None else None,
+                )
+            # 挂在外部根上时：根属于节点（节点负责 finish_trace），这里只停 gw_span
 
     async def _generate_inner(self, prompt: str, task_type: str,
                               deadline: float | None, trace_id: str,

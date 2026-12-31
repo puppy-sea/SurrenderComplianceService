@@ -13,11 +13,20 @@
 """
 from __future__ import annotations
 
+from graph.domain import Intent
 from graph.state import SurrenderState
 
 # 高风险意图：直达转人工（功能 9 触发条件的意图侧子集——
 # 命中投诉倾向 / 代理退保特征 / 黑产嫌疑 / 用户明确要求）
-ESCALATION_INTENTS = frozenset({"转人工", "投诉", "黑产", "代理退保"})
+ESCALATION_INTENTS = frozenset({
+    Intent.ESCALATE, Intent.COMPLAINT, Intent.BLACK_INDUSTRY, Intent.AGENT_SURRENDER,
+})
+
+
+def _must_escalate(state: SurrenderState) -> bool:
+    """统一 fail-closed 守卫：escalation_reason 置位 → 一律 escalate。
+    新增 fail-closed 条件只需改这里，不需要改三个 router。"""
+    return bool(state.get("escalation_reason"))
 
 
 def route_after_intent(state: SurrenderState) -> str:
@@ -25,7 +34,7 @@ def route_after_intent(state: SurrenderState) -> str:
 
     escalation_reason 已置位时无视 intent 一律 escalate（fail-closed）。
     """
-    if state.get("escalation_reason"):
+    if _must_escalate(state):
         return "escalate"
     intent = state.get("intent", "")
     if intent == "退保":
@@ -42,7 +51,7 @@ def route_after_policy_check(state: SurrenderState) -> str:
     - policy_verified → reason_collect
     - 其余（多保单 needs_selection，等用户选卡片）→ done 结束本轮
     """
-    if state.get("escalation_reason"):
+    if _must_escalate(state):
         return "escalate"
     if state.get("policy_verified"):
         return "reason_collect"
@@ -51,6 +60,6 @@ def route_after_policy_check(state: SurrenderState) -> str:
 
 def route_after_reason(state: SurrenderState) -> str:
     """reason_collect 之后的路由：采集完成 → done；escalation_reason → escalate。"""
-    if state.get("escalation_reason"):
+    if _must_escalate(state):
         return "escalate"
     return "done"

@@ -9,24 +9,26 @@
 - 追问/菜单路径 intent 置 None：意图未定，本轮结束等用户答复（路由层
   route_after_intent 据此走 done，不会带低置信度进核验）
 
-状态字段约定（13 字段契约内）：
+状态字段约定（SurrenderState 字段内）：
 - degraded 不进 state（无此字段）——记在 "intent" span 的 attrs 里
-- offer_options 不进 state——由 confidence < 0.7 且 followup_count ≥ 1 推导
+- offer_options 是显式 state 字段（P1-2 修复）：菜单分支设 True，追问/采用清 False
 - span 埋点：节点自建 trace（turn → intent），attrs: intent / confidence / degraded；
   trace_id 同时传给 gateway.generate，使 gateway 侧的计量与 span 行可关联
 """
 from __future__ import annotations
 
-import json
-import re
+import logging
 import time
 import uuid
 
 from middleware.collector import JsonlCollector
-from middleware.span import Span, finish_trace, start_trace
+from middleware.span import finish_trace, start_trace
 
+from graph.nodes._llm_json import parse_json_object, parse_confidence, strip_code_fence
 from graph.nodes.prompts.intent import INTENT_CLASSES, build_intent_prompt
 from graph.state import SurrenderState
+
+logger = logging.getLogger(__name__)
 
 # 意图识别走快模型，800ms 内（§2-功能1 工程细节）
 INTENT_DEADLINE_SECONDS = 0.8
@@ -44,9 +46,6 @@ SURRENDER_KEYWORDS = ("退保", "退钱", "不想要", "不想续", "不交了",
 KEYWORD_HIT_CONFIDENCE = 0.6
 KEYWORD_MISS_CONFIDENCE = 0.4
 
-# 模型把 JSON 包进 ```json 围栏（真实模型常见），剥掉再解析
-_CODE_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
-
 
 def keyword_fallback(text: str) -> tuple[str, float]:
     """关键词规则兜底：命中退保关键词 → (退保, 0.6)；未命中 → (闲聊, 0.4)。"""
@@ -55,41 +54,25 @@ def keyword_fallback(text: str) -> tuple[str, float]:
     return "闲聊", KEYWORD_MISS_CONFIDENCE
 
 
-def _strip_code_fence(text: str) -> str:
-    """剥掉 ```json ... ``` 围栏（若存在）。"""
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        return _CODE_FENCE_RE.sub("", stripped).strip()
-    return stripped
-
-
 def _parse_intent_json(text: str) -> dict | None:
     """解析模型输出 → {intent, confidence, missing_slots}。
 
-    任何不合法（非 JSON / 非 dict / 意图不在 13 类 / missing_slots 非列表）
-    → None，由调用方走 keyword_fallback。
+    任何不合法（非 JSON / 非 dict / 意图不在 INTENT_CLASSES / missing_slots
+    非列表）→ None，由调用方走 keyword_fallback。
     confidence 缺失或非法（非数字 / >1）→ 按 0 处理（走追问路径）。
     """
-    try:
-        raw = json.loads(_strip_code_fence(text))
-    except (json.JSONDecodeError, ValueError):
-        return None
-    if not isinstance(raw, dict):
+    raw = parse_json_object(text)
+    if raw is None:
         return None
     intent = raw.get("intent")
     if intent not in INTENT_CLASSES:
         return None
 
-    confidence = raw.get("confidence")
-    if (not isinstance(confidence, (int, float)) or isinstance(confidence, bool)
-            or not 0 <= confidence <= 1):
-        confidence = 0.0
-
     missing_slots = raw.get("missing_slots", [])
     if not isinstance(missing_slots, list):
         missing_slots = []
 
-    return {"intent": intent, "confidence": float(confidence),
+    return {"intent": intent, "confidence": parse_confidence(raw.get("confidence")),
             "missing_slots": missing_slots}
 
 
@@ -129,14 +112,16 @@ async def _classify(gateway, state: SurrenderState, user_input: str,
     prompt = build_intent_prompt(user_input)
     deadline = time.time() + INTENT_DEADLINE_SECONDS
 
-    # Gateway 契约：provider 故障不外抛、返回兜底文本（非 JSON → 走兜底）；
-    # 这里再兜一层：gateway 对象自身抛异常（bug / 契约外）也不让节点崩。
+    # Gateway 契约：provider 故障不外抛、返回兜底文本；这里兜一层
+    # gateway 对象自身异常（bug / 契约外）→ 记 warning、走兜底，不让节点崩。
+    result = None
     try:
         result = await gateway.generate(prompt, task_type="intent",
                                         deadline=deadline, trace_id=trace_id)
-        parsed = _parse_intent_json(result.text)
     except Exception:
-        parsed = None
+        logger.warning("intent: gateway.generate failed", exc_info=True)
+
+    parsed = None if result is None else _parse_intent_json(result.text)
 
     if parsed is None:
         intent, confidence = keyword_fallback(user_input)
@@ -149,17 +134,20 @@ async def _classify(gateway, state: SurrenderState, user_input: str,
     followup_count = int(state.get("followup_count") or 0)
 
     if confidence >= CONFIDENCE_THRESHOLD:
-        # 直接采用；追问计数清零（新的澄清周期从 0 开始）
+        # 直接采用；追问计数清零，选项菜单标志复位
         return {"intent": intent, "confidence": confidence,
-                "missing_slots": missing_slots, "followup_count": 0}, False
+                "missing_slots": missing_slots, "followup_count": 0,
+                "offer_options": False}, False
 
     if followup_count == 0:
         # 低置信度首次 → 追问一次（同轮不连问两次）
         return {"intent": None, "confidence": confidence,
                 "missing_slots": missing_slots, "followup_count": 1,
+                "offer_options": False,
                 "messages": [{"role": "assistant", "content": FOLLOWUP_QUESTION}]}, False
 
     # 二次仍不足 → 选项菜单，不继续猜；followup_count 封顶不再增长
     return {"intent": None, "confidence": confidence,
             "missing_slots": missing_slots, "followup_count": followup_count,
+            "offer_options": True,
             "messages": [{"role": "assistant", "content": MENU_TEXT}]}, False

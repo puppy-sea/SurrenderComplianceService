@@ -5,11 +5,10 @@ INTENT_CLASSES 是 13 类意图的唯一权威清单（节点校验 / 评测 har
 """
 from __future__ import annotations
 
+from graph.domain import Intent
+
 # 13 类意图（plan 2026-12-31-phase2；含架构顾问审查补充的"犹豫放弃"）
-INTENT_CLASSES: tuple[str, ...] = (
-    "退保", "投保", "查询保单", "查询理赔", "查询产品", "投诉", "闲聊",
-    "黑产", "代理退保", "犹豫放弃", "换产品", "其他", "转人工",
-)
+INTENT_CLASSES: tuple[str, ...] = tuple(i.value for i in Intent)
 
 _ROLE = "【角色】你是保险客服系统中的意图分类组件，只做分类判断，不与用户对话。"
 

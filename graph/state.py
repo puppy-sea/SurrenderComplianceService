@@ -9,9 +9,9 @@
   policy_check 的卡片列表、reason_collect 的采集话术互不覆盖
 - ``escalation_reason`` 一旦置位，路由层一律转人工（fail-closed，功能 9
   转人工条件写死在代码里，模型无权决定）
-- 其他节点级标志**不新增字段**，从 13 字段推导：
-  - 选项菜单（低置信度二次） = confidence < 0.7 且 followup_count ≥ 1
-  - needs_selection（多保单等选择） = policy_verified 为假且无 escalation_reason
+- ``offer_options`` 和 ``needs_selection`` 是显式 UI 状态标志：
+  - ``offer_options`` = 意图节点低置信度两次不达标 → 显示选项菜单
+  - ``needs_selection`` = 保单核验多保单 → 显示卡片选择
 """
 from __future__ import annotations
 
@@ -43,5 +43,9 @@ class SurrenderState(TypedDict, total=False):
     followup_count: int
     # 置位即转人工（fail-closed）；值同时是交接包里的卡点描述
     escalation_reason: str
+    # 显式 UI 状态：低置信度二次 → 选项菜单
+    offer_options: bool
+    # 显式 UI 状态：多保单 → 卡片选择
+    needs_selection: bool
     # 追加语义：{"role": "assistant", "content": ...} 及卡片消息
     messages: Annotated[list[Any], operator.add]

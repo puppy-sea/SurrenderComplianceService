@@ -5,8 +5,10 @@ REASON_CLASSES 是 5 类原因的唯一权威清单（节点校验共用）。
 """
 from __future__ import annotations
 
+from graph.domain import CancelReason
+
 # 5 类退保原因（plan Task 4 / §2-功能3）
-REASON_CLASSES: tuple[str, ...] = ("太贵", "不需要", "换产品", "服务不满", "其他")
+REASON_CLASSES: tuple[str, ...] = tuple(r.value for r in CancelReason)
 
 _ROLE = "【角色】你是保险退保流程中的原因采集组件，只做原因归类，不与用户对话、不做任何挽留。"
 

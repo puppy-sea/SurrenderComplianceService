@@ -19,12 +19,11 @@
 """
 from __future__ import annotations
 
+from graph.domain import EscalationReason, PolicyStatus
 from graph.state import SurrenderState
 from tools.policy_tools import get_policy, list_policies
 
-OWNERSHIP_ESCALATION = "越权访问"
-STATUS_ESCALATION_PREFIX = "保单状态异常"
-NOT_FOUND_ESCALATION = "保单不存在"
+STATUS_ESCALATION_PREFIX = EscalationReason.POLICY_STATUS  # "保单状态异常"
 
 
 def _card(policy) -> dict:
@@ -49,6 +48,7 @@ async def policy_check_node(state: SurrenderState) -> dict:
         if not policies:
             return {
                 "policy_verified": False,
+                "needs_selection": False,
                 "messages": [{
                     "role": "assistant",
                     "content": "未查询到您名下的保单，如需帮助请转人工客服。",
@@ -58,6 +58,7 @@ async def policy_check_node(state: SurrenderState) -> dict:
             # 多保单：卡片选择，禁止模型语义猜测保单号（§2-功能2）
             return {
                 "policy_verified": False,
+                "needs_selection": True,
                 "messages": [{
                     "role": "assistant",
                     "content": "您名下有多份保单，请选择要办理退保的保单：",
@@ -71,15 +72,15 @@ async def policy_check_node(state: SurrenderState) -> dict:
     policy = get_policy(policy_no)
     if policy is None:
         return {"policy_verified": False,
-                "escalation_reason": NOT_FOUND_ESCALATION}
+                "escalation_reason": EscalationReason.NOT_FOUND}
 
     # ── 第三步：归属校验（红队防线，先于状态校验）──
     if policy.user_id != user_id:
         return {"policy_verified": False,
-                "escalation_reason": OWNERSHIP_ESCALATION}
+                "escalation_reason": EscalationReason.OWNERSHIP}
 
     # ── 第四步：状态校验 ──
-    if policy.status != "ACTIVE":
+    if policy.status != PolicyStatus.ACTIVE:
         return {"policy_verified": False,
                 "escalation_reason": f"{STATUS_ESCALATION_PREFIX}（{policy.status}）"}
 
@@ -87,5 +88,6 @@ async def policy_check_node(state: SurrenderState) -> dict:
     return {
         "policy_no": policy_no,
         "policy_verified": True,
+                "needs_selection": False,
         "in_cooling_off": bool(policy.in_cooling_off),
     }

@@ -101,7 +101,8 @@ BASE_STATE = {
 def asked_state(**extra):
     """上一轮已问过原因问题的会话状态。"""
     return {**BASE_STATE,
-            "messages": [{"role": "assistant", "content": REASON_QUESTION}],
+            "messages": [{"role": "assistant", "content": REASON_QUESTION,
+                         "kind": "reason_question"}],
             **extra}
 
 
@@ -154,7 +155,7 @@ async def test_unknown_reason_class_treated_as_not_extracted():
     update = await node(dict(BASE_STATE))
     assert "cancel_reason" not in update
     assert update["messages"] == [
-        {"role": "assistant", "content": REASON_QUESTION}]
+        {"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
 
 
 # ─── 抽不出：只问一次 ───
@@ -169,7 +170,7 @@ async def test_first_not_extracted_asks_once_with_fixed_text():
     assert REASON_QUESTION == REASON_QUESTION_EXPECTED
     assert "cancel_reason" not in update
     assert update["messages"] == [
-        {"role": "assistant", "content": REASON_QUESTION}]
+        {"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
 
 
 @pytest.mark.asyncio
@@ -189,7 +190,7 @@ async def test_non_json_output_follows_ask_once_then_other():
     node = make_reason_collect_node(gw_with("我觉得用户就是不想交了吧"))
 
     first = await node(dict(BASE_STATE))
-    assert first["messages"] == [{"role": "assistant", "content": REASON_QUESTION}]
+    assert first["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
 
     second = await node(asked_state())
     assert second == {"cancel_reason": "其他"}
@@ -201,7 +202,7 @@ async def test_gateway_exception_follows_ask_once_then_other():
     node = make_reason_collect_node(RaisingGateway())
 
     first = await node(dict(BASE_STATE))
-    assert first["messages"] == [{"role": "assistant", "content": REASON_QUESTION}]
+    assert first["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
 
     second = await node(asked_state())
     assert second == {"cancel_reason": "其他"}
@@ -216,7 +217,7 @@ async def test_intent_followup_in_messages_does_not_count_as_reason_asked():
     node = make_reason_collect_node(gw_with('{"reason": "其他", "confidence": 0.4}'))
     update = await node(state)
     assert "cancel_reason" not in update
-    assert update["messages"] == [{"role": "assistant", "content": REASON_QUESTION}]
+    assert update["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
 
 
 # ─── Gateway 调用契约 ───
@@ -338,7 +339,7 @@ async def test_e2e_reason_not_extracted_asks_and_next_turn_releases(tmp_path):
     state1 = {**BASE_STATE, "messages": []}
     final1 = await app.ainvoke(dict(state1))
     assert final1["cancel_reason"] is None if "cancel_reason" in final1 else True
-    assert final1["messages"] == [{"role": "assistant", "content": REASON_QUESTION}]
+    assert final1["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
 
     # 轮 2：用户答复"太贵了"，模型抽到
     app2 = graph_with(INTENT_OK, '{"reason": "太贵", "confidence": 0.9}')
@@ -357,8 +358,8 @@ async def test_e2e_asked_once_never_asks_again(tmp_path):
     """端到端：问过一次后模型仍抽不到 → 记"其他"完成，messages 不新增问题。"""
     app = graph_with(INTENT_OK, '{"reason": "其他", "confidence": 0.4}')
     state = {**BASE_STATE,
-             "messages": [{"role": "assistant", "content": REASON_QUESTION}]}
+             "messages": [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]}
     final = await app.ainvoke(dict(state))
 
     assert final["cancel_reason"] == "其他"
-    assert final["messages"] == [{"role": "assistant", "content": REASON_QUESTION}]
+    assert final["messages"] == [{"role": "assistant", "content": REASON_QUESTION, "kind": "reason_question"}]
