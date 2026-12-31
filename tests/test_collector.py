@@ -171,3 +171,28 @@ async def test_gateway_fallback_span_records_fallback_provider(tmp_path):
     assert gw["attrs"]["provider"] == "fallback"
     assert gw["attrs"]["task_type"] == "intent"
     assert gw["error"] is False
+
+
+# ─── RED 6: 程序 bug 异常 → span 仍落盘（error=True），异常不吞 ───
+
+
+@pytest.mark.asyncio
+async def test_gateway_exception_path_still_writes_error_span(tmp_path):
+    """非 ProviderError 的异常（程序 bug）照常抛出，但 span 在 finally 里仍落盘，
+    且 gateway.generate 标 error=True —— 观测不因异常丢 turn"""
+    provider = FakeProvider(generate_error=RuntimeError("program bug"))
+    path = tmp_path / "spans.jsonl"
+    gateway = make_gateway(
+        {"intent": [cloud_target("primary", priority=1)]},
+        {"primary": provider},
+        collector=JsonlCollector(path),
+    )
+
+    with pytest.raises(RuntimeError):
+        await gateway.generate("你好", "intent", trace_id="t-err")
+
+    data = read_one_line(path)
+    assert data["trace_id"] == "t-err"
+    gw = data["spans"][0]
+    assert gw["name"] == "gateway.generate"
+    assert gw["error"] is True

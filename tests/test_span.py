@@ -77,3 +77,19 @@ def test_concurrent_turns_isolated_by_contextvar():
     ra, rb = asyncio.run(run())
     assert [c.name for c in ra.children] == ["step_A"]
     assert [c.name for c in rb.children] == ["step_B"]
+
+
+def test_exclusive_time_excludes_grandchildren():
+    """exclusive 只扣直接子 span：孙辈已计入子辈，不再从父扣一遍"""
+    root = start_trace("t4")
+    with root.child("mid") as mid:
+        with mid.child("leaf") as leaf:
+            time.sleep(0.01)
+    time.sleep(0.01)
+    finish_trace(root)
+
+    # root.exclusive = root.duration − mid.duration（孙辈 leaf 不直接从 root 扣）
+    assert root.exclusive_ms == pytest.approx(root.duration_ms - mid.duration_ms)
+    # mid.exclusive = mid.duration − leaf.duration
+    assert mid.exclusive_ms == pytest.approx(mid.duration_ms - leaf.duration_ms)
+    assert leaf.name == "leaf" and mid.children == [leaf]
