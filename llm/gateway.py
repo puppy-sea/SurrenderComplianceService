@@ -15,6 +15,8 @@ from llm.metering import LLMCallRecord, MeteringStore
 from llm.models import ChatResult, ProviderType, RouteTarget, SensitivityLevel
 from llm.provider import LLMProvider, ProviderError, ProviderFatalError
 from llm.router import RuleRouter
+from middleware.collector import JsonlCollector
+from middleware.span import Span, finish_trace, start_trace
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +36,14 @@ class LLMGateway:
     """LLM Gateway 主入口：系统中所有 LLM 调用的唯一入口。"""
 
     def __init__(self, router: RuleRouter, masker: PromptMasker,
-                 providers: dict[str, LLMProvider], metering_store: MeteringStore):
+                 providers: dict[str, LLMProvider], metering_store: MeteringStore,
+                 collector: JsonlCollector | None = None):
         self.router = router
         self.masker = masker
         self.providers = providers
         self.metering_store = metering_store
+        # span 观测：None 时不落盘（观测是旁路，不改变 generate 的行为）
+        self.collector = collector
         # {provider_name: (is_healthy, 写入时的 time.time())}
         self._health_cache: dict[str, tuple[bool, float]] = {}
 
@@ -62,11 +67,31 @@ class LLMGateway:
                       每个候选调用前检查，过期则不再尝试后续候选，直接返回兜底。
             trace_id: 调用链追踪 ID；None 时自动生成 uuid4().hex。
         """
-        if not prompt or not prompt.strip():
-            raise ValueError("prompt must not be empty")
-
         if trace_id is None:
             trace_id = uuid.uuid4().hex
+
+        # span 接入（观测库第一个使用者）：整个 generate 被两层 span 包住 ——
+        # turn（根）→ gateway.generate。成功/兜底都在返回前把
+        # task_type / provider / model / latency_ms 挂到 gateway.generate 的 attrs；
+        # 异常路径 span 仍记录（error=True）且异常原样向上抛。
+        # collector=None 时 finish_trace 不落盘，行为与接入前一致。
+        root = start_trace(trace_id)
+        try:
+            with root.child("gateway.generate") as gw_span:
+                return await self._generate_inner(prompt, task_type, deadline,
+                                                  trace_id, gw_span)
+        finally:
+            finish_trace(
+                root,
+                out_path=self.collector.path if self.collector is not None else None,
+            )
+
+    async def _generate_inner(self, prompt: str, task_type: str,
+                              deadline: float | None, trace_id: str,
+                              gw_span: Span) -> ChatResult:
+        """generate 的主体逻辑，被 turn → gateway.generate 两层 span 包住。"""
+        if not prompt or not prompt.strip():
+            raise ValueError("prompt must not be empty")
 
         start = time.perf_counter()
         targets = self.router.resolve(task_type)
@@ -122,6 +147,8 @@ class LLMGateway:
                 continue
 
             self._record(result, task_type, trace_id)
+            gw_span.attr(task_type=task_type, provider=result.provider,
+                         model=result.model, latency_ms=result.latency_ms)
             return result
 
         logger.warning(
@@ -129,13 +156,16 @@ class LLMGateway:
             "returning fallback response",
             task_type, len(targets),
         )
-        return ChatResult(
+        fallback = ChatResult(
             text=FALLBACK_RESPONSE.get(task_type, ""),
             model="",
             provider="fallback",
             finish_reason="fallback",
             latency_ms=(time.perf_counter() - start) * 1000,
         )
+        gw_span.attr(task_type=task_type, provider=fallback.provider,
+                     model=fallback.model, latency_ms=fallback.latency_ms)
+        return fallback
 
     # ─── 健康检查缓存（带消极发现） ───
 

@@ -1,0 +1,173 @@
+"""JSONL 收集器 + Gateway 接入 — TDD tests
+
+一个 turn 一行 JSONL；Gateway.generate 全程被 turn → gateway.generate 两层 span
+包住，attrs 带 task_type / provider / model / latency_ms。
+计划文档：docs/superpowers/plans/2026-12-31-span-tree.md Task 2。
+所有 provider 都是 mock（AsyncMock），不做真实网络调用。
+"""
+import json
+import time
+from unittest.mock import AsyncMock
+
+import pytest
+
+from llm.gateway import LLMGateway
+from llm.masker import PromptMasker
+from llm.metering import MeteringStore
+from llm.models import ChatResult, ProviderType, RouteTarget
+from llm.provider import ProviderUnavailableError
+from llm.router import RuleRouter
+from middleware.collector import JsonlCollector
+from middleware.span import finish_trace, start_trace
+
+
+# ─── Test doubles & helpers（参照 tests/test_gateway.py）───
+
+
+class FakeProvider:
+    """Mock provider：health_check / generate 都是 AsyncMock。"""
+
+    def __init__(self, healthy=True, generate_result=None, generate_error=None):
+        self.health_check = AsyncMock(return_value=healthy)
+        self.generate = AsyncMock(
+            return_value=generate_result
+            or ChatResult(
+                text="ok", model="test-model", provider="test",
+                finish_reason="stop", latency_ms=1.0, usage={},
+            )
+        )
+        if generate_error is not None:
+            self.generate = AsyncMock(side_effect=generate_error)
+
+
+def cloud_target(provider_name, model_name="test-model", priority=1):
+    return RouteTarget(
+        provider_name=provider_name,
+        provider_type=ProviderType.CLOUD,
+        model_name=model_name,
+        priority=priority,
+    )
+
+
+def make_gateway(rules, providers, collector=None) -> LLMGateway:
+    router = RuleRouter(rules=rules)
+    return LLMGateway(router, PromptMasker(), providers, MeteringStore(),
+                      collector=collector)
+
+
+def read_one_line(path):
+    """读 JSONL：恰好一行，返回解析后的 dict。"""
+    lines = path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1, f"expected exactly 1 JSONL line, got {len(lines)}"
+    return json.loads(lines[0])
+
+
+# ─── RED 1: 一个 turn 一行 JSONL ───
+
+
+def test_collector_writes_one_jsonl_line_per_trace(tmp_path):
+    """一个 turn 一行 JSONL，能被 json.loads 解析"""
+    path = tmp_path / "spans.jsonl"
+    root = start_trace("t-collect")
+    with root.child("intent"):
+        time.sleep(0.005)
+    JsonlCollector(path).write(root)
+    line = path.read_text(encoding="utf-8").strip().splitlines()[0]
+    data = json.loads(line)
+    assert data["trace_id"] == "t-collect"
+    assert data["spans"][0]["name"] == "intent"
+    assert "wall_ts" in data
+
+
+# ─── RED 2: Gateway.generate 产出 span 树 ───
+
+
+@pytest.mark.asyncio
+async def test_gateway_generate_produces_span_tree(tmp_path):
+    """Gateway.generate 全程被 turn→gateway 两层 span 包住，attrs 带 provider"""
+    expected = ChatResult(
+        text="您好，请问有什么可以帮您？", model="gpt-4o", provider="openai",
+        finish_reason="stop", latency_ms=12.5, usage={},
+    )
+    provider = FakeProvider(generate_result=expected)
+    path = tmp_path / "spans.jsonl"
+    gateway = make_gateway(
+        {"intent": [cloud_target("openai", model_name="gpt-4o")]},
+        {"openai": provider},
+        collector=JsonlCollector(path),
+    )
+
+    result = await gateway.generate(prompt="hi", task_type="intent", trace_id="t-gw")
+
+    assert result is expected
+    data = read_one_line(path)
+    assert data["trace_id"] == "t-gw"
+    assert data["name"] == "turn"                       # 根 span：turn
+    assert data["total_ms"] > 0
+    gw = data["spans"][0]
+    assert gw["name"] == "gateway.generate"             # 第二层：gateway.generate
+    assert gw["attrs"]["provider"] == "openai"
+    assert gw["attrs"]["task_type"] == "intent"
+    assert gw["attrs"]["model"] == "gpt-4o"
+    assert "latency_ms" in gw["attrs"]
+    assert gw["error"] is False
+    assert gw["duration_ms"] > 0
+
+
+# ─── RED 3: finish_trace(span, out_path) 组合用法 ───
+
+
+def test_finish_trace_writes_jsonl_line_via_out_path(tmp_path):
+    """finish_trace 的 out_path 参数接真实文件路径：与 collector 同一落盘格式"""
+    path = tmp_path / "spans.jsonl"
+    root = start_trace("t-out")
+    with root.child("step"):
+        pass
+    finish_trace(root, out_path=path)
+    data = read_one_line(path)
+    assert data["trace_id"] == "t-out"
+    assert data["spans"][0]["name"] == "step"
+    assert data["total_ms"] >= 0
+    assert "wall_ts" in data
+
+
+# ─── RED 4: collector=None 不落盘（现有测试不受影响）───
+
+
+@pytest.mark.asyncio
+async def test_gateway_without_collector_writes_nothing(tmp_path, monkeypatch):
+    """不注入 collector（默认 None）→ generate 照常工作，目录里不出现任何文件"""
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider()
+    gateway = make_gateway({"intent": [cloud_target("cloud-fast")]},
+                           {"cloud-fast": provider})
+
+    result = await gateway.generate("你好", "intent")
+
+    assert result.text == "ok"
+    assert list(tmp_path.iterdir()) == []  # 不落盘
+
+
+# ─── RED 5: 全部候选失败走兜底 → span 仍落盘，attrs.provider=="fallback" ───
+
+
+@pytest.mark.asyncio
+async def test_gateway_fallback_span_records_fallback_provider(tmp_path):
+    """兜底是正常返回（不是异常）：span 落盘、不标 error，attrs.provider=="fallback" """
+    provider = FakeProvider(generate_error=ProviderUnavailableError("primary is down"))
+    path = tmp_path / "spans.jsonl"
+    gateway = make_gateway(
+        {"intent": [cloud_target("primary", priority=1)]},
+        {"primary": provider},
+        collector=JsonlCollector(path),
+    )
+
+    result = await gateway.generate("你好", "intent", trace_id="t-fb")
+
+    assert result.provider == "fallback"
+    data = read_one_line(path)
+    gw = data["spans"][0]
+    assert gw["name"] == "gateway.generate"
+    assert gw["attrs"]["provider"] == "fallback"
+    assert gw["attrs"]["task_type"] == "intent"
+    assert gw["error"] is False
