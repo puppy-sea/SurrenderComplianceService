@@ -3,11 +3,12 @@
 行格式（本模块是唯一所有者，``middleware.span.finish_trace`` 的 out_path 落盘
 走同一格式）::
 
-    {"trace_id": ..., "name": "turn", "wall_ts": time.time(),
-     "total_ms": ..., "spans": [子 span 递归 to_dict()]}
+    {**root.to_dict(), "wall_ts": time.time()}
 
-根 span 以行级的 trace_id / name / total_ms 表示（根不进 spans），子树递归
-序列化在 spans —— 保层级，聚合时再展平。观测数据写 ``logs/``（已 gitignore）。
+根 span 与子 span 走**同一**序列化器 ``Span.to_dict()``（P0-4：消除
+total_ms vs duration_ms 双命名，行级带上根的 error/attrs）——行级即根的字段
+（name/duration_ms/exclusive_ms/error/attrs/children），子树递归在 children，
+保层级，聚合时再展平。观测数据写 ``logs/``（已 gitignore）。
 
 旁路保证（P0-2）：``write`` 内部吞掉一切自身故障（磁盘满/权限/序列化失败），
 只 ``logger.warning`` 告警，永不向调用方抛——观测落盘失败不得顶替/制造业务异常。
@@ -31,19 +32,13 @@ class JsonlCollector:
         self.path = Path(path)
 
     def write(self, span: Span) -> None:
-        """追加一行：{"trace_id", "name", "wall_ts", "total_ms", "spans":[...]}。
+        """追加一行：根的 ``to_dict()`` 展开在行级，外加墙钟戳 ``wall_ts``。
 
         span 未停表也能写：duration_ms 按当前时刻读"活表"。
         任何写失败（I/O 故障、attrs 含不可序列化对象）只告警不抛（P0-2）。
         """
         try:
-            line = {
-                "trace_id": span.trace_id,
-                "name": span.name,
-                "wall_ts": time.time(),  # 墙钟戳；毫秒计时本身用 perf_counter
-                "total_ms": round(span.duration_ms, 3),
-                "spans": [c.to_dict() for c in span.children],
-            }
+            line = {**span.to_dict(), "wall_ts": time.time()}
             if self.path.parent != Path("."):
                 self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as f:

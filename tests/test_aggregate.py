@@ -1,7 +1,7 @@
 """P95 聚合脚本 — TDD tests
 
-aggregate(path) 按 span 名聚合 JSONL（Task 2 格式）里的所有 span：
-count / p50 / mean / p95 / exclusive_p95，最近秩（nearest-rank）口径。
+aggregate(path) 按 span 名聚合 JSONL 里的所有 span（含根 turn 折叠的伪 span
+行，P0-4）：count / p50 / mean / p95 / exclusive_p95，最近秩（nearest-rank）口径。
 计划文档：docs/superpowers/plans/2026-12-31-span-tree.md Task 3。
 """
 import json
@@ -9,7 +9,7 @@ import json
 from scripts.aggregate_spans import aggregate, main
 
 
-# ─── helpers：手写 Task 2 格式的 JSONL ───
+# ─── helpers：手写 JSONL（P0-4 统一格式：根 to_dict() 展开在行级 + wall_ts）───
 
 
 def _span(name, duration_ms, exclusive_ms, children=None):
@@ -24,14 +24,19 @@ def _span(name, duration_ms, exclusive_ms, children=None):
     }
 
 
-def _write_line(path, trace_id, spans):
+def _write_line(path, trace_id, children, name="turn", duration_ms=30.0):
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps({
+            "name": name,
             "trace_id": trace_id,
-            "name": "turn",
+            "start": 1.0,
+            "end": 2.0,
+            "duration_ms": duration_ms,
+            "exclusive_ms": 0.0,
+            "error": False,
+            "attrs": {},
+            "children": children,
             "wall_ts": 1.0,
-            "total_ms": 30.0,
-            "spans": spans,
         }, ensure_ascii=False) + "\n")
 
 
@@ -118,6 +123,44 @@ def test_aggregate_negative_exclusive_clamped_to_zero(tmp_path):
     assert result["rag"]["exclusive_p95_ms"] >= 0  # 旧代码：-60
 
 
+# ─── P0-4: 根 turn 折叠进聚合表 ───
+
+
+def test_aggregate_turn_row_from_root_duration(tmp_path):
+    """根 turn 折叠成伪 span 行：§0.1 第一步"取 P95 那一档的 turn"有数据源；
+    exclusive 对根无意义 → None（不参与瓶颈候选排序）"""
+    path = tmp_path / "spans.jsonl"
+    _write_line(path, "t1", [], duration_ms=10.0)
+    _write_line(path, "t2", [], duration_ms=20.0)
+    _write_line(path, "t3", [_span("intent", 5, 5)], duration_ms=30.0)
+
+    result = aggregate(path)
+
+    turn = result["turn"]  # 旧代码：根不进聚合表 → KeyError
+    assert turn["count"] == 3
+    assert turn["p50_ms"] == 20      # [10,20,30]，rank=ceil(.5*3)=2 → 20
+    assert turn["mean_ms"] == 20
+    assert turn["p95_ms"] == 30      # rank=ceil(.95*3)=3 → 30
+    assert turn["exclusive_p95_ms"] is None  # 根的 exclusive 跳过
+    assert result["intent"]["count"] == 1    # 子 span 照常展平
+
+
+def test_aggregate_reads_legacy_total_ms_spans_format(tmp_path):
+    """旧格式行（P0-4 之前写出的 total_ms + spans）仍可读，不报废旧观测数据"""
+    path = tmp_path / "legacy.jsonl"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "trace_id": "t1", "name": "turn", "wall_ts": 1.0,
+            "total_ms": 42.0, "spans": [_span("intent", 10, 10)],
+        }) + "\n")
+
+    result = aggregate(path)
+
+    assert result["turn"]["count"] == 1
+    assert result["turn"]["p95_ms"] == 42
+    assert result["intent"]["count"] == 1
+
+
 # ─── RED 4: CLI 打印表格 ───
 
 
@@ -132,6 +175,7 @@ def test_cli_prints_table(tmp_path, capsys):
     assert exit_code == 0
     out = capsys.readouterr().out
     assert "intent" in out
+    assert "turn" in out          # P0-4：turn 行也进表
     assert "count" in out
     assert "exclusive" in out
     assert "30" in out

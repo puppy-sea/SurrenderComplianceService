@@ -86,9 +86,27 @@ def test_collector_writes_one_jsonl_line_per_trace(tmp_path):
     line = path.read_text(encoding="utf-8").strip().splitlines()[0]
     data = json.loads(line)
     assert data["trace_id"] == "t-collect"
-    assert data["spans"][0]["name"] == "intent"
+    assert data["children"][0]["name"] == "intent"  # P0-4：子树在 children
     assert "wall_ts" in data
     finish_trace(root)  # 清理：不泄漏全局 contextvar（P0-1 精确复位后泄漏可见）
+
+
+def test_collector_line_carries_root_error_and_attrs(tmp_path):
+    """P0-4：根也走 to_dict——行级带 error/attrs/子树，消除 total_ms 双命名"""
+    path = tmp_path / "spans.jsonl"
+    root = start_trace("t-row")
+    root.attr(intent="claim")
+    with root.child("step"):
+        pass
+    JsonlCollector(path).write(root)
+    data = read_one_line(path)
+    assert data["name"] == "turn"
+    assert data["error"] is False          # 行级 error（旧格式丢根的 error）
+    assert data["attrs"] == {"intent": "claim"}  # 行级 attrs（旧格式丢根的 attrs）
+    assert data["duration_ms"] > 0         # 统一命名：不再是 total_ms
+    assert "total_ms" not in data and "spans" not in data
+    assert data["children"][0]["name"] == "step"
+    finish_trace(root)  # 清理：不泄漏全局 contextvar
 
 
 # ─── RED 2: Gateway.generate 产出 span 树 ───
@@ -115,8 +133,10 @@ async def test_gateway_generate_produces_span_tree(tmp_path):
     data = read_one_line(path)
     assert data["trace_id"] == "t-gw"
     assert data["name"] == "turn"                       # 根 span：turn
-    assert data["total_ms"] > 0
-    gw = data["spans"][0]
+    assert data["duration_ms"] > 0                      # P0-4：统一 duration_ms
+    assert data["error"] is False                       # P0-4：行级 error
+    assert data["attrs"] == {}                          # P0-4：行级 attrs
+    gw = data["children"][0]
     assert gw["name"] == "gateway.generate"             # 第二层：gateway.generate
     assert gw["attrs"]["provider"] == "openai"
     assert gw["attrs"]["task_type"] == "intent"
@@ -138,8 +158,8 @@ def test_finish_trace_writes_jsonl_line_via_out_path(tmp_path):
     finish_trace(root, out_path=path)
     data = read_one_line(path)
     assert data["trace_id"] == "t-out"
-    assert data["spans"][0]["name"] == "step"
-    assert data["total_ms"] >= 0
+    assert data["children"][0]["name"] == "step"
+    assert data["duration_ms"] >= 0
     assert "wall_ts" in data
 
 
@@ -178,7 +198,7 @@ async def test_gateway_fallback_span_records_fallback_provider(tmp_path):
 
     assert result.provider == "fallback"
     data = read_one_line(path)
-    gw = data["spans"][0]
+    gw = data["children"][0]
     assert gw["name"] == "gateway.generate"
     assert gw["attrs"]["provider"] == "fallback"
     assert gw["attrs"]["task_type"] == "intent"
@@ -205,7 +225,7 @@ async def test_gateway_exception_path_still_writes_error_span(tmp_path):
 
     data = read_one_line(path)
     assert data["trace_id"] == "t-err"
-    gw = data["spans"][0]
+    gw = data["children"][0]
     assert gw["name"] == "gateway.generate"
     assert gw["error"] is True
 

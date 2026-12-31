@@ -4,15 +4,21 @@
 
     python scripts/aggregate_spans.py logs/spans.jsonl
 
-输入：Task 2 的 JSONL —— 一行一个 turn::
+输入：JSONL —— 一行一个 turn。当前格式（P0-4）：根的 ``to_dict()`` 展开在
+行级（name / duration_ms / error / attrs / children）加 wall_ts::
 
-    {"trace_id": ..., "name": "turn", "wall_ts": ..., "total_ms": ...,
-     "spans": [子 span 递归 to_dict()]}
+    {"name": "turn", "trace_id": ..., "duration_ms": ..., "wall_ts": ...,
+     "children": [子 span 递归 to_dict()]}
+
+旧格式（total_ms + spans，P0-4 之前写出的）仍可读——根行取 total_ms，
+子树在 spans。
 
 输出：按 span 名聚合的表格（count / p50 / mean / p95 / exclusive P95），
-按 exclusive P95 降序。§0.1 的口径：exclusive 才是瓶颈候选——总时长含子 span，
-直接按总时长排会把嵌套耗时重复计入；"归零后收益 / 是否在关键路径"两列
-需要人结合调用图填，表只负责把数据侧算对。
+按 exclusive P95 降序。根 turn 也折叠成名为 "turn" 的伪 span 行
+（count / p50 / mean / p95）——§0.1 第一步"取 P95 那一档的 turn"的数据源；
+exclusive 对根无意义（见下），跳过并显示 "-"。§0.1 的口径：exclusive 才是
+瓶颈候选——总时长含子 span，直接按总时长排会把嵌套耗时重复计入；
+"归零后收益 / 是否在关键路径"两列需要人结合调用图填，表只负责把数据侧算对。
 
 分位数口径：**最近秩（nearest-rank）**——rank = ceil(q × n)，取升序第 rank 个值。
 n=1 时任何分位 = 该值本身（"单条 P95 = 该值本身"的唯一自洽口径）；小样本下
@@ -34,9 +40,11 @@ from pathlib import Path
 
 
 def aggregate(path: Path) -> dict[str, dict]:
-    """按 span 名聚合 JSONL 里的所有 span（子树递归展平，跨 turn 同名合并）。
+    """按 span 名聚合 JSONL 里的所有 span（子树递归展平，跨 turn 同名合并）；
+    根 turn 折叠成同名伪 span 行（P0-4）。
 
     返回 ``{name: {count, p50_ms, mean_ms, p95_ms, exclusive_p95_ms}}``；
+    根行的 ``exclusive_p95_ms`` 为 None（exclusive 对根无意义，跳过）。
     空文件（或没有任何 span）返回 ``{}``。坏行（非法 JSON）跳过不崩——
     离线分析工具不因一行脏数据报废整份观测。
     """
@@ -51,18 +59,24 @@ def aggregate(path: Path) -> dict[str, dict]:
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        for span in record.get("spans", []):
+        # 根折叠成伪 span 行（行级的 name，默认 "turn"）：样本取行级时长
+        # （旧格式 total_ms 兼容）。exclusive 对根无意义，不进 exclusives。
+        durations.setdefault(record.get("name", "turn"), []).append(
+            float(record.get("duration_ms", record.get("total_ms", 0.0))))
+        # 子树展平：当前格式 children；旧格式 spans（P0-4 之前写出的文件）
+        for span in record.get("children", record.get("spans", [])):
             _collect(span, durations, exclusives)
 
     result: dict[str, dict] = {}
     for name, ds in durations.items():
-        es = exclusives[name]
+        es = exclusives.get(name, [])
         result[name] = {
             "count": len(ds),
             "p50_ms": _percentile(ds, 0.50),
             "mean_ms": round(statistics.fmean(ds), 3),
             "p95_ms": _percentile(ds, 0.95),
-            "exclusive_p95_ms": _percentile(es, 0.95),
+            # 无 exclusive 样本（纯根行）→ None：CLI 打 "-"，排序当 0
+            "exclusive_p95_ms": _percentile(es, 0.95) if es else None,
         }
     return result
 
@@ -84,17 +98,19 @@ def main(argv: list[str] | None = None) -> int:
         print("(no spans recorded)")
         return 0
 
-    # 按 exclusive P95 降序：先看"归零后 turn 收益"最大的候选（§0.1 第三步）
+    # 按 exclusive P95 降序：先看"归零后 turn 收益"最大的候选（§0.1 第三步）。
+    # 根行（turn）exclusive 无意义为 None → 排序当 0，沉底不挤占候选位
     rows = sorted(result.items(),
-                  key=lambda kv: kv[1]["exclusive_p95_ms"], reverse=True)
+                  key=lambda kv: kv[1]["exclusive_p95_ms"] or 0.0, reverse=True)
     header = (f"{'span':<20} {'count':>5} {'p50_ms':>9} "
               f"{'mean_ms':>9} {'p95_ms':>9} {'exclusive_p95_ms':>16}")
     print(header)
     print("-" * len(header))
     for name, stats in rows:
+        excl = stats["exclusive_p95_ms"]
+        excl_cell = f"{excl:>16}" if excl is not None else f"{'-':>16}"
         print(f"{name:<20} {stats['count']:>5} {stats['p50_ms']:>9} "
-              f"{stats['mean_ms']:>9} {stats['p95_ms']:>9} "
-              f"{stats['exclusive_p95_ms']:>16}")
+              f"{stats['mean_ms']:>9} {stats['p95_ms']:>9} {excl_cell}")
     return 0
 
 
