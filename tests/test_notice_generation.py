@@ -262,3 +262,37 @@ class TestNoticeGenerationNode:
 
         positional_args = assembler.assemble.call_args.args
         assert positional_args[0]["insurance_type"] == "重疾"
+
+    @pytest.mark.asyncio
+    async def test_with_parent_span_does_not_crash(self):
+        """Regression (Bug 1): SpanContext has no .child() method.  When a parent
+        span exists (real graph context), notice_generation must not raise
+        AttributeError and must create rag.rerank span nested inside rag.search."""
+        from middleware.span import start_trace, finish_trace
+
+        gateway = _mock_gateway()
+        retriever = _mock_retriever(_sample_retrieved())
+        assembler = _mock_assembler()
+
+        state: SurrenderState = {
+            "session_id": "s1",
+            "policy_no": "P001",
+            "facts": {"stage": "期后"},
+        }
+
+        root = start_trace("test-span-parent")
+        try:
+            result = await notice_generation_node(
+                state, gateway=gateway, retriever=retriever, assembler=assembler,
+            )
+        finally:
+            finish_trace(root)
+
+        assert "notice_text" in result
+        # rag.search span exists as child of root
+        search_names = [c.name for c in root.children]
+        assert "rag.search" in search_names, f"got {search_names}"
+        search_span = root.children[search_names.index("rag.search")]
+        # rag.rerank nested inside rag.search
+        rerank_names = [c.name for c in search_span.children]
+        assert "rag.rerank" in rerank_names, f"got {rerank_names}"

@@ -85,22 +85,18 @@ async def send_link_node(
     if link_generator is None:
         link_generator = _get_default_generator()
 
-    # ── Span: action.send_link ──
+    # ── Phase 1: prepare (unconditional — not gated by span existence) ──
     if parent is not None:
-        send_ctx = parent.child("action.send_link")
-        with send_ctx as send_span:
-            # Phase 1: prepare
+        with parent.child("action.send_link") as send_span:
             with send_span.child("action.send_link.prepare"):
                 confirmation_sheet = await link_generator.prepare(policy_no, serial_no)
-
-            # Phase 2: commit with retry
             with send_span.child("action.send_link.commit"):
                 result = await _commit_with_retry(link_generator, policy_no, serial_no)
-            # Surface the confirmation sheet to the user (messages appended by caller)
-            result["confirmation_sheet"] = confirmation_sheet
     else:
+        confirmation_sheet = await link_generator.prepare(policy_no, serial_no)
         result = await _commit_with_retry(link_generator, policy_no, serial_no)
 
+    result["confirmation_sheet"] = confirmation_sheet
     return result
 
 

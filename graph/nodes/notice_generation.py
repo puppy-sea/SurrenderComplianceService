@@ -64,18 +64,21 @@ async def notice_generation_node(
     }
 
     # ── step 2: retrieve ──
-    search_span = parent.child("rag.search") if parent else nullcontext()
+    async def _retrieve() -> list[dict]:
+        if retriever is None:
+            return []
+        query_text = f"{insurance_type} {stage_label} 退保 {cancel_reason}"
+        retrieved_tuples = await retriever.retrieve(query_text, top_k=5)
+        return [t[0] for t in retrieved_tuples]
 
-    with search_span:
-        # rag.rerank: fusion/normalise step — independent span for tuning (§0.1)
-        rerank_span = search_span.child("rag.rerank") if parent else nullcontext()
-        with rerank_span:
-            if retriever is not None:
-                query_text = f"{insurance_type} {stage_label} 退保 {cancel_reason}"
-                retrieved_tuples = await retriever.retrieve(query_text, top_k=5)
-                retrieved = [t[0] for t in retrieved_tuples]
-            else:
-                retrieved = []
+    # SpanContext 只有 __enter__ 返回 Span 才有 .child()；不能直接调
+    # search_span.child(...)（SpanContext 没有该方法）。
+    if parent is not None:
+        with parent.child("rag.search") as rag_span:
+            with rag_span.child("rag.rerank"):
+                retrieved = await _retrieve()
+    else:
+        retrieved = await _retrieve()
 
     # ── step 3: assemble (with dual-short-circuit) ──
     if assembler is not None:

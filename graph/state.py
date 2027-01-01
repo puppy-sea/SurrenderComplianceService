@@ -72,3 +72,5 @@ class SurrenderState(TypedDict, total=False):
     link_token: str
     link_url: str
     needs_followup: bool
+    # ⑧ send_link → prepare 返回的确认单文本（供用户二次确认）
+    confirmation_sheet: str

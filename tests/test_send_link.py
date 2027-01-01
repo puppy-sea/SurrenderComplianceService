@@ -322,3 +322,22 @@ class TestSendLinkNode:
         result = await send_link_node(state, link_generator=gen)
         # Should still generate a link
         assert "link_url" in result
+
+    @pytest.mark.asyncio
+    async def test_confirmation_sheet_present_without_trace(self):
+        """Regression (Bug 2): confirmation_sheet must be set unconditionally,
+        not gated by span existence.  When no trace is active (normal flow),
+        prepare() must still be called and confirmation_sheet must be present."""
+        gen = LinkGenerator()
+        state: SurrenderState = {
+            "session_id": "s1-no-trace",
+            "user_confirmed": True,
+            "policy_no": "POL001",
+        }
+
+        result = await send_link_node(state, link_generator=gen)
+
+        assert "confirmation_sheet" in result, (
+            f"confirmation_sheet missing — got keys: {list(result.keys())}"
+        )
+        assert result["confirmation_sheet"]
