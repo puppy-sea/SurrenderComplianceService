@@ -10,6 +10,7 @@ must be copied, never calculated.
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 
 from graph.state import SurrenderState
 from middleware.span import Span, current_span
@@ -63,17 +64,11 @@ async def notice_generation_node(
     }
 
     # ── step 2: retrieve ──
-    if parent is not None:
-        search_span = parent.child("rag.search")
-    else:
-        search_span = _NoopSpan()
+    search_span = parent.child("rag.search") if parent else nullcontext()
 
     with search_span:
         # rag.rerank: fusion/normalise step — independent span for tuning (§0.1)
-        if parent is not None:
-            rerank_span = search_span.child("rag.rerank")
-        else:
-            rerank_span = _NoopSpan()
+        rerank_span = search_span.child("rag.rerank") if parent else nullcontext()
         with rerank_span:
             if retriever is not None:
                 query_text = f"{insurance_type} {stage_label} 退保 {cancel_reason}"
@@ -122,16 +117,3 @@ async def notice_generation_node(
         "citations": assembled["citations"],
         "must_say_items": assembled["must_say_items"],
     }
-
-
-class _NoopSpan:
-    """No-op span context manager when there's no active trace."""
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-
-    def child(self, name):
-        return _NoopSpan()

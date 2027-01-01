@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 
+from contextlib import nullcontext
 from compliance.forbidden_words import ForbiddenWordFilter
 from compliance.must_say import check_must_say
 from graph.state import SurrenderState
@@ -137,13 +138,13 @@ async def compliance_gate_node(state: SurrenderState,
 def _guard_must_say(text: str, must_say_items: list[str],
                     parent=None) -> list[str]:
     """Layer 1: must-say check. Returns missing items."""
-    with _span_or_noop(parent, "guard.must_say"):
+    with parent.child("guard.must_say") if parent else nullcontext():
         return check_must_say(text, must_say_items)
 
 
 def _guard_forbidden(text: str, parent=None) -> list[tuple[str, int]]:
     """Layer 2: forbidden word scan. Returns (word, position) hits."""
-    with _span_or_noop(parent, "guard.forbidden"):
+    with parent.child("guard.forbidden") if parent else nullcontext():
         return _fw_filter.scan(text, homophones=_HOMOPHONE_MAP)
 
 
@@ -153,7 +154,7 @@ async def _guard_semantic(text: str, gateway, parent=None) -> bool:
     Fail-closed: timeout or error → non-compliant.
     Returns True if judged compliant.
     """
-    with _span_or_noop(parent, "guard.semantic"):
+    with parent.child("guard.semantic") if parent else nullcontext():
         judge_prompt = (
             "你是保险合规审核员。请判断以下退保通知文本是否合规。\n\n"
             "【审核标准】\n"
@@ -202,17 +203,3 @@ async def _rewrite(text: str, violations: list[str], gateway) -> str:
     except Exception as exc:
         logger.warning("compliance_gate: rewrite failed: %r", exc)
         return ""
-
-
-class _NoopSpan:
-    def __enter__(self):
-        return self
-    def __exit__(self, *args):
-        pass
-
-
-def _span_or_noop(parent, name):
-    """Create a child span if there's a parent, otherwise noop."""
-    if parent is not None:
-        return parent.child(name)
-    return _NoopSpan()
