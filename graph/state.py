@@ -49,3 +49,15 @@ class SurrenderState(TypedDict, total=False):
     needs_selection: bool
     # 追加语义：{"role": "assistant", "content": ...} 及卡片消息
     messages: Annotated[list[Any], operator.add]
+
+    # ── Phase 3: ④⑤⑥ 节点产出 ──
+    # ④ fact_assembly → 事实组装结果
+    facts: dict
+    # ⑤ notice_generation → 话术文本 / 引用列表 / must-say 清单
+    notice_text: str
+    citations: list[str]
+    must_say_items: list[str]
+    # ⑥ compliance_gate → 合规判定 / 修复次数 / 违规详情
+    compliance_pass: bool
+    repair_count: int
+    violations: list[str]

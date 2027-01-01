@@ -251,13 +251,24 @@ class SequencedProvider:
     """按 task_type 返回不同文本的 provider：intent→意图 JSON，slot_fill→原因 JSON。"""
 
     def __init__(self, intent_text: str, reason_text: str):
-        self.responses = {"intent": chat(intent_text), "slot_fill": chat(reason_text)}
+        self.responses = {
+            "intent": chat(intent_text),
+            "slot_fill": chat(reason_text),
+        }
         self.health_check = AsyncMock(return_value=True)
         self.generate = AsyncMock(side_effect=self._generate)
 
     async def _generate(self, prompt, model_name):
-        task = "intent" if "意图分类" in prompt else "slot_fill"
-        return self.responses[task]
+        if "意图分类" in prompt:
+            return self.responses["intent"]
+        elif "退保原因" in prompt or "slot" in prompt.lower():
+            return self.responses["slot_fill"]
+        elif "合规审核" in prompt or "合规" in prompt:
+            return ChatResult(text="合规", model="test", provider="test",
+                              finish_reason="stop", latency_ms=1.0, usage={})
+        else:
+            return ChatResult(text="合规话术生成文本", model="test", provider="test",
+                              finish_reason="stop", latency_ms=1.0, usage={})
 
 
 def graph_with(intent_text: str, reason_text: str):
@@ -265,6 +276,8 @@ def graph_with(intent_text: str, reason_text: str):
         {
             "intent": [cloud_target("cloud-fast")],
             "slot_fill": [cloud_target("cloud-fast")],
+            "notice_generation": [cloud_target("cloud-fast")],
+            "compliance_judge": [cloud_target("cloud-fast")],
         },
         {"cloud-fast": SequencedProvider(intent_text, reason_text)},
     )
@@ -277,7 +290,7 @@ INTENT_OK = json.dumps({"intent": "退保", "confidence": 0.95, "missing_slots":
 
 @pytest.mark.asyncio
 async def test_e2e_reason_extracted_completes_flow(tmp_path):
-    """端到端：意图→核验→原因采集（抽到）→done，cancel_reason 落 state。"""
+    """端到端：意图→核验→原因采集（抽到）→ Phase 3 nodes → done，cancel_reason 落 state。"""
     app = graph_with(INTENT_OK, '{"reason": "太贵", "confidence": 0.9}')
     state = {**BASE_STATE, "messages": []}
 
@@ -286,7 +299,9 @@ async def test_e2e_reason_extracted_completes_flow(tmp_path):
         names.extend(chunk.keys())
     final = await app.ainvoke(dict(state))
 
-    assert names == ["intent", "policy_check", "reason_collect", "done"]
+    # Phase 3: flow continues through fact_assembly → notice → gate → done
+    assert names[:3] == ["intent", "policy_check", "reason_collect"]
+    assert names[-1] == "done"
     assert final["cancel_reason"] == "太贵"
 
 

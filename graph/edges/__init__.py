@@ -59,7 +59,30 @@ def route_after_policy_check(state: SurrenderState) -> str:
 
 
 def route_after_reason(state: SurrenderState) -> str:
-    """reason_collect 之后的路由：采集完成 → done；escalation_reason → escalate。"""
+    """reason_collect 之后的路由：采集完成 → fact_assembly；escalation_reason → escalate。"""
     if _must_escalate(state):
         return "escalate"
-    return "done"
+    return "fact_assembly"
+
+
+def route_after_fact_assembly(state: SurrenderState) -> str:
+    """fact_assembly 之后的路由：escalation → escalate；否则 → notice_generation。"""
+    if _must_escalate(state):
+        return "escalate"
+    return "notice_generation"
+
+
+def route_after_notice_generation(state: SurrenderState) -> str:
+    """notice_generation 之后的路由：escalation → escalate；否则 → compliance_gate。"""
+    if _must_escalate(state):
+        return "escalate"
+    return "compliance_gate"
+
+
+def route_after_compliance_gate(state: SurrenderState) -> str:
+    """compliance_gate 之后的路由：合规且无 escalation → done；否则 → escalate。"""
+    if _must_escalate(state):
+        return "escalate"
+    if state.get("compliance_pass"):
+        return "done"
+    return "escalate"

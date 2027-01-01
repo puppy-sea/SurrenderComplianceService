@@ -30,6 +30,9 @@ EXPECTED_FIELDS = {
     "cancel_reason", "followup_count", "escalation_reason",
     "offer_options", "needs_selection",
     "messages",
+    # Phase 3 additions
+    "facts", "notice_text", "citations", "must_say_items",
+    "compliance_pass", "repair_count", "violations",
 }
 
 BASE_STATE = {"session_id": "sess-1", "user_id": "user_001", "user_input": "你好"}
@@ -51,7 +54,7 @@ def test_surrender_state_has_all_expected_fields():
     """SurrenderState 字段与 plan 接口对应（含审查后新增的 offer_options / needs_selection）。"""
     annotations = set(SurrenderState.__annotations__)
     assert annotations == EXPECTED_FIELDS
-    assert len(EXPECTED_FIELDS) == 15
+    assert len(EXPECTED_FIELDS) == 22
 
 
 def test_messages_channel_is_append_reducer():
@@ -148,12 +151,14 @@ def test_route_after_policy_check_table():
 
 @pytest.mark.asyncio
 async def test_surrender_flow_reaches_reason_collect_when_verified():
-    """退保 + 指定保单（user_001 的 ACTIVE 单）核验通过 → 走到 reason_collect。
+    """退保 + 指定保单（user_001 的 ACTIVE 单）核验通过 → 走到 compliance_gate → done。
 
-    Task 3 后 policy_check 是真节点：核验结果由节点写入，不再接受预置。"""
+    Task 3 后 policy_check 是真节点：核验结果由节点写入，不再接受预置。
+    Phase 3 后链路继续走 fact_assembly → notice_generation → compliance_gate。"""
     nodes = await _run_nodes({**BASE_STATE, "intent": "退保",
                               "policy_no": "POL202401001234"})
-    assert nodes == ["intent", "policy_check", "reason_collect", "done"]
+    assert nodes == ["intent", "policy_check", "reason_collect",
+                     "fact_assembly", "notice_generation", "compliance_gate", "done"]
 
 
 @pytest.mark.asyncio
@@ -167,8 +172,8 @@ async def test_surrender_flow_awaits_selection_when_policy_not_verified():
 
 
 def test_route_after_reason_table():
-    """③ 也可达 escalate：escalation_reason 置位 → 转人工；否则完成。"""
-    assert route_after_reason({"cancel_reason": "太贵"}) == "done"
+    """③ 也可达 escalate：escalation_reason 置位 → 转人工；Phase 3: 否则 → fact_assembly。"""
+    assert route_after_reason({"cancel_reason": "太贵"}) == "fact_assembly"
     assert route_after_reason({"escalation_reason": "用户明确要求转人工"}) == "escalate"
 
 

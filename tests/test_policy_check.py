@@ -200,16 +200,32 @@ def make_intent_gateway(intent="退保", confidence=0.95):
     class FakeProvider:
         def __init__(self):
             self.health_check = AsyncMock(return_value=True)
-            self.generate = AsyncMock(return_value=ChatResult(
+            self.generate = AsyncMock(side_effect=self._generate)
+
+        async def _generate(self, prompt, model_name):
+            if "合规审核" in prompt or "保险合规审核员" in prompt:
+                return ChatResult(text="合规", model="test", provider="test",
+                                  finish_reason="stop", latency_ms=1.0)
+            if "保险合规客服" in prompt or "通知文本" in prompt or "退保通知" in prompt:
+                return ChatResult(text="合规话术通知文本", model="test", provider="test",
+                                  finish_reason="stop", latency_ms=1.0)
+            return ChatResult(
                 text=json.dumps(
                     {"intent": intent, "confidence": confidence,
                      "missing_slots": []}, ensure_ascii=False),
                 model="test-model", provider="test",
-                finish_reason="stop", latency_ms=1.0))
+                finish_reason="stop", latency_ms=1.0)
 
-    router = RuleRouter(rules={"intent": [RouteTarget(
-        provider_name="cloud-fast", provider_type=ProviderType.CLOUD,
-        model_name="test-model", priority=1)]})
+    router = RuleRouter(rules={
+        "intent": [RouteTarget(provider_name="cloud-fast", provider_type=ProviderType.CLOUD,
+                                model_name="test-model", priority=1)],
+        "slot_fill": [RouteTarget(provider_name="cloud-fast", provider_type=ProviderType.CLOUD,
+                                   model_name="test-model", priority=1)],
+        "notice_generation": [RouteTarget(provider_name="cloud-fast", provider_type=ProviderType.CLOUD,
+                                           model_name="test-model", priority=1)],
+        "compliance_judge": [RouteTarget(provider_name="cloud-fast", provider_type=ProviderType.CLOUD,
+                                          model_name="test-model", priority=1)],
+    })
     return LLMGateway(router, PromptMasker(),
                       {"cloud-fast": FakeProvider()}, MeteringStore())
 
@@ -245,8 +261,11 @@ async def test_e2e_multi_policy_awaits_card_selection():
 
 @pytest.mark.asyncio
 async def test_e2e_verified_policy_reaches_reason_collect():
-    """端到端：核验通过 → reason_collect（占位）→ done。"""
+    """端到端：核验通过 → reason_collect（占位）→ Phase 3 nodes → done。"""
     names, final = await run_graph(state_of(U1, P1))
-    assert names == ["intent", "policy_check", "reason_collect", "done"]
+    # Phase 3: flow continues through fact_assembly → notice → gate → done
+    assert names[:3] == ["intent", "policy_check", "reason_collect"]
+    assert names[-1] == "done"
+    assert "fact_assembly" in names
     assert final["policy_verified"] is True
     assert final["in_cooling_off"] is False
