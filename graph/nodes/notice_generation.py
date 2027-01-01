@@ -3,8 +3,9 @@
 RAG retrieve → dual-short-circuit (QAAssembler) → LLM generate (Gateway
 ``notice_generation``) → citation verification → output.
 
-Span annotations: rag.search / rag.rerank (inside retriever) / llm.generate
-(inside gateway). Prompt numbers from facts must be copied, never calculated.
+Span annotations: rag.search (outer), rag.rerank (fusion/rerank nested
+inside search), llm.generate (inside gateway). Prompt numbers from facts
+must be copied, never calculated.
 """
 from __future__ import annotations
 
@@ -63,17 +64,23 @@ async def notice_generation_node(
 
     # ── step 2: retrieve ──
     if parent is not None:
-        rag_span = parent.child("rag.search")
+        search_span = parent.child("rag.search")
     else:
-        rag_span = _NoopSpan()
+        search_span = _NoopSpan()
 
-    with rag_span:
-        if retriever is not None:
-            query_text = f"{insurance_type} {stage_label} 退保 {cancel_reason}"
-            retrieved_tuples = await retriever.retrieve(query_text, top_k=5)
-            retrieved = [t[0] for t in retrieved_tuples]
+    with search_span:
+        # rag.rerank: fusion/normalise step — independent span for tuning (§0.1)
+        if parent is not None:
+            rerank_span = search_span.child("rag.rerank")
         else:
-            retrieved = []
+            rerank_span = _NoopSpan()
+        with rerank_span:
+            if retriever is not None:
+                query_text = f"{insurance_type} {stage_label} 退保 {cancel_reason}"
+                retrieved_tuples = await retriever.retrieve(query_text, top_k=5)
+                retrieved = [t[0] for t in retrieved_tuples]
+            else:
+                retrieved = []
 
     # ── step 3: assemble (with dual-short-circuit) ──
     if assembler is not None:
