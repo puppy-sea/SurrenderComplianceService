@@ -1,62 +1,1412 @@
 [
-    {
-        "id": "script_001",
-        "category": "退保后果告知",
-        "stage": "notice",
-        "insurance_type": "重疾",
-        "keywords": ["保障终止", "重新投保", "核保"],
-        "content": "退保后本保单所有保障同时终止。重新投保需重新核保，可能因年龄、健康状况变化而加费或拒保。",
-        "citation": "script_001",
-        "version": "v1.0"
-    },
-    {
-        "id": "script_002",
-        "category": "退保金额告知",
-        "stage": "notice",
-        "insurance_type": "重疾",
-        "keywords": ["现金价值", "退保金额", "已交保费"],
-        "content": "根据您的保单信息，您已交保费{total_premium}元，当前退保可退还现金价值{cash_value}元。犹豫期后退保按现金价值退还。",
-        "citation": "script_002",
-        "version": "v1.0"
-    },
-    {
-        "id": "script_003",
-        "category": "材料清单",
-        "stage": "notice",
-        "insurance_type": "重疾",
-        "keywords": ["材料", "证件", "银行卡"],
-        "content": "办理退保需要以下材料：① 投保人有效身份证件 ② 保险合同原件 ③ 银行账户信息（用于接收退款） ④ 退保申请书（可在线签署）。材料需一次性提交完整避免延误。",
-        "citation": "script_003",
-        "version": "v1.0"
-    },
-    {
-        "id": "script_004",
-        "category": "犹豫期退保",
-        "stage": "notice",
-        "insurance_type": "通用",
-        "keywords": ["犹豫期", "全额退款"],
-        "content": "您的保单目前处于犹豫期内（自签收保单次日起15日）。犹豫期内退保可全额退还已交保费，仅扣除工本费（如有）。",
-        "citation": "script_004",
-        "version": "v1.0"
-    },
-    {
-        "id": "script_005",
-        "category": "重新投保提示",
-        "stage": "notice",
-        "insurance_type": "医疗",
-        "keywords": ["重新投保", "等待期", "既往症"],
-        "content": "退保后重新投保医疗保险，新的等待期将重新计算。等待期内发生的医疗费用不在保障范围内。已有疾病可能在新保单中被列为免责条款。",
-        "citation": "script_005",
-        "version": "v1.0"
-    },
-    {
-        "id": "script_006",
-        "category": "安全兜底",
-        "stage": "fallback",
-        "insurance_type": "通用",
-        "keywords": ["合规", "兜底"],
-        "content": "关于您咨询的退保事宜，由于当前信息不足以给出完整答复，我已为您登记。客服人员将在工作时间内联系您，届时为您提供详细的退保方案。",
-        "citation": "script_fallback_001",
-        "version": "v1.0"
-    }
+  {
+    "id": "script_001",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保重疾险，已交保费将全额退还，仅可能扣除少量工本费（不超过10元）。退保后重疾保障立即终止。",
+    "citation": "script_001",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_002",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "犹豫期"
+    ],
+    "content": "您在犹豫期内退保重疾险，可享受全额退款。退保后若重新投保重疾险，需重新进行健康告知，核保结果可能与本次不同。",
+    "citation": "script_002",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_003",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保重疾险可全额退款。请注意：退保后若发生重大疾病，将无法获得本保单的任何赔付。",
+    "citation": "script_003",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_004",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "犹豫期"
+    ],
+    "content": "您现在处于犹豫期内，退保重疾险无需承担损失。但我方建议您在退保前确认已拥有其他健康保障。",
+    "citation": "script_004",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_005",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "犹豫期退保重疾险：全额退还已交保费，保障关系终止。重新投保时年龄增长可能导致保费上浮。",
+    "citation": "script_005",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_006",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "保费",
+      "现金价值",
+      "犹豫期"
+    ],
+    "content": "犹豫期后退保重疾险，退还金额为本保单的现金价值，通常低于已交保费。退保后所有重疾保障终止。",
+    "citation": "script_006",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_007",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾"
+    ],
+    "content": "重疾险退保后重新投保，需重新核保。年龄增长、健康状况变化可能导致加费、免责或拒保。",
+    "citation": "script_007",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_008",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "现金价值",
+      "犹豫期"
+    ],
+    "content": "犹豫期后退保重疾险按现金价值退还。请特别注意：退保后如确诊重大疾病，将无法获得赔付。",
+    "citation": "script_008",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_009",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "现金价值"
+    ],
+    "content": "重疾险现金价值前几年增长较慢，退保可能产生较大损失。建议您了解当前现金价值后再决定。",
+    "citation": "script_009",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_010",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾"
+    ],
+    "content": "退保重疾险后，原有保障全部终止。重新投保可能面临等待期（通常90-180天），等待期内出险不赔。",
+    "citation": "script_010",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_011",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保后果告知",
+      "重疾",
+      "保费",
+      "现金价值"
+    ],
+    "content": "您当前已交保费较高，退保重疾险将损失部分保费。现金价值约在保单第3-5年开始加速增长。",
+    "citation": "script_011",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_012",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保医疗险，已交保费全额退还。退保后医疗保障立即终止，期间产生的医疗费用不予报销。",
+    "citation": "script_012",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_013",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗",
+      "犹豫期"
+    ],
+    "content": "您在犹豫期内退保医疗险可全额退款。重新投保医疗险将重新计算等待期（通常30天）。",
+    "citation": "script_013",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_014",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗",
+      "犹豫期"
+    ],
+    "content": "犹豫期退保医疗险无损失。但退保期间如发生住院等医疗需求，费用需自行承担。",
+    "citation": "script_014",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_015",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保医疗险可退全款。建议确认已拥有其他医疗保障后再办理退保。",
+    "citation": "script_015",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_016",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗",
+      "保费",
+      "现金价值",
+      "犹豫期"
+    ],
+    "content": "犹豫期后退保医疗险按未满期保费或现金价值退还。退保后医疗保障终止，重新投保有等待期。",
+    "citation": "script_016",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_017",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗"
+    ],
+    "content": "退保医疗险后重新投保，既往症可能被列为免责条款。已患疾病在新保单中不予赔付。",
+    "citation": "script_017",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_018",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗"
+    ],
+    "content": "医疗险退保后，新保单的等待期（通常30天）内发生的医疗费用不在保障范围内。",
+    "citation": "script_018",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_019",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗",
+      "犹豫期"
+    ],
+    "content": "犹豫期后退保医疗险可能产生损失。若已发生理赔，退保金额将进一步减少。",
+    "citation": "script_019",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_020",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保后果告知",
+      "医疗"
+    ],
+    "content": "退保医疗险将失去续保资格，未来可能因年龄或健康状况无法再投保医疗险。",
+    "citation": "script_020",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_021",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保意外险，已交保费全额退还。退保后意外保障立即终止。",
+    "citation": "script_021",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_022",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "意外险犹豫期内退保可全额退款。意外险保费较低，建议保留基本意外保障。",
+    "citation": "script_022",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_023",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外",
+      "犹豫期"
+    ],
+    "content": "犹豫期退保意外险无损失。但退保后如发生意外事故，所有费用需自行承担。",
+    "citation": "script_023",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_024",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外",
+      "保费"
+    ],
+    "content": "意外险退保按未满期保费计算退还金额。已保障天数的保费不予退还。",
+    "citation": "script_024",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_025",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外",
+      "保费"
+    ],
+    "content": "退保意外险后重新投保，保费按新投保时的年龄和职业类别重新计算。",
+    "citation": "script_025",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_026",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外",
+      "保费"
+    ],
+    "content": "意外险保费较低，退保性价比不高。若因经济原因可考虑降低保额而非退保。",
+    "citation": "script_026",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_027",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保后果告知",
+      "意外"
+    ],
+    "content": "意外险退保后若从事高危职业，可能无法重新投保同类型意外险。",
+    "citation": "script_027",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_028",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保寿险，已交保费全额退还。退保后身故保障立即终止。",
+    "citation": "script_028",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_029",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您在犹豫期内退保寿险可全额退款。重新投保寿险时年龄增长可能导致保费大幅上浮。",
+    "citation": "script_029",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_030",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "犹豫期"
+    ],
+    "content": "犹豫期退保寿险无损失。但若您有家庭依赖此保障，建议慎重考虑退保决定。",
+    "citation": "script_030",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_031",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "保费",
+      "现金价值"
+    ],
+    "content": "寿险退保按现金价值退还。前三年现金价值较低，退保可能损失较大比例已交保费。",
+    "citation": "script_031",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_032",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "现金价值"
+    ],
+    "content": "寿险现金价值逐年递增，持有时间越长退保损失越小。建议持有5年以上再考虑退保。",
+    "citation": "script_032",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_033",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "保费"
+    ],
+    "content": "退保寿险后重新投保，年龄增长将导致保费显著上浮。同等保额费用可能增加30%-80%。",
+    "citation": "script_033",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_034",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险"
+    ],
+    "content": "寿险退保后失去身故保障，可能影响家庭财务安全。建议评估替代保障后再决定。",
+    "citation": "script_034",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_035",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保后果告知",
+      "寿险",
+      "保费",
+      "现金价值"
+    ],
+    "content": "您持有的寿险已缴费多年，现金价值已有一定积累。退保将损失部分已交保费。",
+    "citation": "script_035",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_036",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保年金险，已交保费全额退还。退保后养老年金积累终止。",
+    "citation": "script_036",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_037",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金",
+      "犹豫期"
+    ],
+    "content": "年金险犹豫期内退保可全额退款。重新投保时年龄增长会导致同等缴费下领取金额减少。",
+    "citation": "script_037",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_038",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金",
+      "保费"
+    ],
+    "content": "年金险提前退保可能产生退保费用，具体以合同条款为准。退保后养老金积累终止。",
+    "citation": "script_038",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_039",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金",
+      "保费",
+      "现金价值"
+    ],
+    "content": "年金险退保金额按现金价值计算。前期退保费用较高，建议长期持有以摊薄成本。",
+    "citation": "script_039",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_040",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金",
+      "现金价值"
+    ],
+    "content": "年金险现金价值增长前慢后快，提前退保可能损失较大。建议持有至约定领取年龄。",
+    "citation": "script_040",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_041",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金"
+    ],
+    "content": "退保年金险后重新投保，同等缴费金额下可领取的养老金将因年龄增长而减少。",
+    "citation": "script_041",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_042",
+    "category": "退保后果告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保后果告知",
+      "年金",
+      "现金价值"
+    ],
+    "content": "您持有的年金险已积累一定现金价值，退保将终止养老金累计。建议评估退休规划后再决定。",
+    "citation": "script_042",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_043",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保金额告知",
+      "重疾",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "根据保单信息，您已交保费{total_premium}元。犹豫期内退保可全额退还{total_premium}元，工本费（如有）不超过10元。",
+    "citation": "script_043",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_044",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保金额告知",
+      "重疾",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您当前重疾险已交保费{total_premium}元，均在犹豫期内，退保可获{total_premium}元全额退款。",
+    "citation": "script_044",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_045",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保金额告知",
+      "重疾",
+      "保费",
+      "现金价值"
+    ],
+    "content": "您已交保费{total_premium}元，当前退保可退还现金价值{surrender_value}元。差额{差额}元为已消费的保障成本。",
+    "citation": "script_045",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_046",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保金额告知",
+      "重疾",
+      "保费",
+      "现金价值"
+    ],
+    "content": "重疾险现金价值{surrender_value}元，已交保费{total_premium}元，退保差额为{差额}元。",
+    "citation": "script_046",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_047",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "重疾",
+    "keywords": [
+      "退保金额告知",
+      "重疾",
+      "保费",
+      "现金价值"
+    ],
+    "content": "根据当前保单年度，您的重疾险现金价值约{surrender_value}元。已交保费{total_premium}元。",
+    "citation": "script_047",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_048",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保金额告知",
+      "医疗",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您已交医疗险保费{total_premium}元，犹豫期内退保可全额退还。",
+    "citation": "script_048",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_049",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保金额告知",
+      "医疗",
+      "犹豫期"
+    ],
+    "content": "医疗险犹豫期内退保：已交{total_premium}元全额退款，无任何扣费。",
+    "citation": "script_049",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_050",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保金额告知",
+      "医疗",
+      "保费"
+    ],
+    "content": "医疗险退保按未满期保费计算。您已交{total_premium}元，可退约{surrender_value}元。",
+    "citation": "script_050",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_051",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "医疗",
+    "keywords": [
+      "退保金额告知",
+      "医疗"
+    ],
+    "content": "您当前的医疗险剩余保障期按比例折算，可退还约{surrender_value}元。",
+    "citation": "script_051",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_052",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保金额告知",
+      "意外",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您已交意外险保费{total_premium}元，犹豫期内可全额退还。",
+    "citation": "script_052",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_053",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "意外",
+    "keywords": [
+      "退保金额告知",
+      "意外"
+    ],
+    "content": "意外险退保按未满期天数计算，已交{total_premium}元，可退还约{surrender_value}元。",
+    "citation": "script_053",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_054",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保金额告知",
+      "寿险",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您已交寿险保费{total_premium}元，犹豫期内退保可全额退款。",
+    "citation": "script_054",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_055",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保金额告知",
+      "寿险",
+      "保费",
+      "现金价值"
+    ],
+    "content": "寿险当前现金价值{surrender_value}元，已交保费{total_premium}元，差额{差额}元。",
+    "citation": "script_055",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_056",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "寿险",
+    "keywords": [
+      "退保金额告知",
+      "寿险",
+      "现金价值"
+    ],
+    "content": "根据寿险现金价值表，您当前可退金额约{surrender_value}元。持有时间越长，现金价值越高。",
+    "citation": "script_056",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_057",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保金额告知",
+      "年金",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您已交年金险保费{total_premium}元，犹豫期内全额退款。",
+    "citation": "script_057",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_058",
+    "category": "退保金额告知",
+    "stage": "notice",
+    "insurance_type": "年金",
+    "keywords": [
+      "退保金额告知",
+      "年金",
+      "保费",
+      "现金价值"
+    ],
+    "content": "年金险当前现金价值{surrender_value}元。提前退保可能产生退保费用，请以合同为准。",
+    "citation": "script_058",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_059",
+    "category": "材料清单",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "材料清单",
+      "通用",
+      "材料"
+    ],
+    "content": "办理退保需准备以下材料：① 投保人有效身份证件 ② 保险合同原件 ③ 银行卡或存折 ④ 退保申请书（可在线填写）。材料不全将影响退保进度。",
+    "citation": "script_059",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_060",
+    "category": "材料清单",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "材料清单",
+      "通用",
+      "材料"
+    ],
+    "content": "退保材料清单：身份证、保险合同、银行卡。如委托他人代办，还需提供授权委托书及代办人身份证。",
+    "citation": "script_060",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_061",
+    "category": "材料清单",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "材料清单",
+      "通用"
+    ],
+    "content": "线上退保仅需上传身份证正反面和银行卡照片，无需纸质合同。线下柜面办理需携带合同原件。",
+    "citation": "script_061",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_062",
+    "category": "材料清单",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "材料清单",
+      "通用",
+      "材料"
+    ],
+    "content": "退保材料提交后，审核通常需1-3个工作日。材料一次性提交完整可加快审核进度。",
+    "citation": "script_062",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_063",
+    "category": "材料清单",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "材料清单",
+      "通用"
+    ],
+    "content": "办理退保请确保银行卡户名与投保人一致，否则退款将无法到账。",
+    "citation": "script_063",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_064",
+    "category": "犹豫期权益告知",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "犹豫期权益告知",
+      "通用",
+      "保费",
+      "犹豫期"
+    ],
+    "content": "您的保单目前处于犹豫期内（自签收保单次日起15日）。犹豫期内退保可全额退还已交保费。",
+    "citation": "script_064",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_065",
+    "category": "犹豫期权益告知",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "犹豫期权益告知",
+      "通用",
+      "犹豫期"
+    ],
+    "content": "犹豫期是您的法定权益：签收保单后15日内可无条件退保并获全额退款。犹豫期以保单签收日期起算。",
+    "citation": "script_065",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_066",
+    "category": "犹豫期权益告知",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "犹豫期权益告知",
+      "通用",
+      "保费",
+      "现金价值",
+      "犹豫期"
+    ],
+    "content": "犹豫期内退保无需任何理由，您有权全额收回已交保费。超过犹豫期后按现金价值退还。",
+    "citation": "script_066",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_067",
+    "category": "犹豫期权益告知",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "犹豫期权益告知",
+      "通用",
+      "犹豫期"
+    ],
+    "content": "如对保单条款有疑问，建议在犹豫期内充分了解后再决定是否退保。犹豫期过后退保将有损失。",
+    "citation": "script_067",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_068",
+    "category": "犹豫期权益告知",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "犹豫期权益告知",
+      "通用",
+      "犹豫期"
+    ],
+    "content": "犹豫期退保流程简便，通常1个工作日内即可完成退款。",
+    "citation": "script_068",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_069",
+    "category": "重新投保提示",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "重新投保提示",
+      "通用"
+    ],
+    "content": "退保后重新投保，等待期将重新计算。等待期内出险不在保障范围内。",
+    "citation": "script_069",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_070",
+    "category": "重新投保提示",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "重新投保提示",
+      "通用"
+    ],
+    "content": "重新投保时需重新进行健康告知，已患疾病可能被列为免责条款。",
+    "citation": "script_070",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_071",
+    "category": "重新投保提示",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "重新投保提示",
+      "通用",
+      "保费"
+    ],
+    "content": "年龄增长后重新投保，同等保障的保费将上浮。建议评估长期保障需求后再决定退保。",
+    "citation": "script_071",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_072",
+    "category": "重新投保提示",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "重新投保提示",
+      "通用"
+    ],
+    "content": "退保后如健康状况发生变化，可能无法重新投保同类险种。",
+    "citation": "script_072",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_073",
+    "category": "重新投保提示",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "重新投保提示",
+      "通用"
+    ],
+    "content": "退保后若想恢复保障，部分产品允许在特定期限内申请复效，无需重新核保。",
+    "citation": "script_073",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_074",
+    "category": "降温话术",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "降温话术",
+      "通用",
+      "保费"
+    ],
+    "content": "我们理解您对保费有顾虑。实际上您可以选择降低保额或调整缴费期限来减轻压力，不一定需要完全退保。",
+    "citation": "script_074",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_075",
+    "category": "降温话术",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "降温话术",
+      "通用",
+      "保费"
+    ],
+    "content": "考虑到退保后可能面临重新投保困难，建议您先了解保单的减额缴清或保费自动垫交功能。",
+    "citation": "script_075",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_076",
+    "category": "降温话术",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "降温话术",
+      "通用",
+      "保费"
+    ],
+    "content": "退保意味着完全失去保障。如果您只是短期资金紧张，可以申请保费缓交或保单贷款。",
+    "citation": "script_076",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_077",
+    "category": "降温话术",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "降温话术",
+      "通用"
+    ],
+    "content": "我们建议您在做退保决定前，与家人充分沟通，评估家庭的整体保障需求。",
+    "citation": "script_077",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_078",
+    "category": "降温话术",
+    "stage": "notice",
+    "insurance_type": "通用",
+    "keywords": [
+      "降温话术",
+      "通用"
+    ],
+    "content": "如果您对产品本身有疑虑，我们可以为您详细解释条款内容，帮助您做出最合适的选择。",
+    "citation": "script_078",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_079",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "安全兜底",
+      "通用"
+    ],
+    "content": "关于您咨询的退保事宜，系统暂无法给出完整答复。客服人员将在工作时间内联系您，为您提供详细的退保方案。",
+    "citation": "script_079",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_080",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "安全兜底",
+      "通用"
+    ],
+    "content": "您的问题已登记，专业客服将在24小时内与您联系，为您详细解答退保相关问题。",
+    "citation": "script_080",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_081",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "安全兜底",
+      "通用"
+    ],
+    "content": "由于当前信息不完整，建议您致电客服热线400-xxx-xxxx获取一对一专业指导。",
+    "citation": "script_081",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_082",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_082",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_083",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_083",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_084",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_084",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_085",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_085",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_086",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_086",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_087",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_087",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_088",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_088",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_089",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_089",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_090",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_090",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_091",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_091",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_092",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_092",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_093",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_093",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_094",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_094",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_095",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_095",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_096",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_096",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_097",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_097",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_098",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_098",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_099",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_099",
+    "version": "v1.0"
+  },
+  {
+    "id": "script_100",
+    "category": "安全兜底",
+    "stage": "fallback",
+    "insurance_type": "通用",
+    "keywords": [
+      "合规",
+      "兜底",
+      "转人工"
+    ],
+    "content": "客服人员将在工作时间内联系您，为您详细解答退保相关问题。如有紧急需求请致电客服热线。",
+    "citation": "script_100",
+    "version": "v1.0"
+  }
 ]
