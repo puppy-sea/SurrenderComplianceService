@@ -148,6 +148,48 @@ class TestQAAssembler:
 
         assert cleaned == text
 
+    def test_hallucinated_citation_not_matched(self):
+        """Hallucinated citation [依据保单第3条] is NOT matched by the regex.
+
+        The regex only matches [script_NNN] or [script_fallback_NNN] format.
+        An LLM hallucination like [依据保单第3条] passes through unchanged
+        since it doesn't match the citation pattern at all — meaning
+        verify_citations doesn't try to strip it (it's not a citation tag).
+        It would be caught later by compliance_gate's forbidden-word check.
+        """
+        assembler = QAAssembler(fallback_script=FALLBACK_SCRIPT)
+
+        text = "依据[依据保单第3条]和[script_001]条款处理。"
+        cleaned = assembler.verify_citations(
+            notice_text=text,
+            valid_citation_ids={"script_001"},
+        )
+
+        # [script_001] is valid → kept
+        assert "[script_001]" in cleaned
+        # [依据保单第3条] does NOT match the regex → left as-is
+        # (It will be flagged by compliance gate downstream)
+        assert "[依据保单第3条]" in cleaned
+        assert "script_001" in cleaned
+
+    def test_hallucinated_citation_not_stripped(self):
+        """verify_citations only strips valid-format citation tags with unknown ids.
+
+        A hallucination like [依据保单第3条] whose format doesn't match
+        [script_NNN]/[script_fallback_NNN] is not treated as a citation at all.
+        """
+        assembler = QAAssembler(fallback_script=FALLBACK_SCRIPT)
+
+        # Pure hallucination — no valid-format citation tags
+        text = "依据[依据保单第3条]，退保后保障终止。"
+        cleaned = assembler.verify_citations(
+            notice_text=text,
+            valid_citation_ids={"script_001"},
+        )
+
+        # Text passes through unchanged (no regex match → no substitution)
+        assert cleaned == text
+
     def test_assemble_prompt_includes_insurance_type_context(self):
         """The assembled prompt includes insurance_type from query context."""
         assembler = QAAssembler(fallback_script=FALLBACK_SCRIPT)

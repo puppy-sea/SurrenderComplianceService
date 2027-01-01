@@ -12,8 +12,9 @@ import re
 
 from settings import settings
 
-# Pattern to match citation tags like [script_001], [script_fallback_001], etc.
-_CITATION_RE = re.compile(r"\[([^\]]+)\]")
+# Pattern to match ONLY valid citation tags: [script_NNN] or [script_fallback_NNN]
+# Rejects hallucinated citations like [依据保单第3条] — only 3-digit numeric ids pass.
+_CITATION_RE = re.compile(r"\[(script_\d{3}|script_fallback_\d{3})\]")
 
 
 class QAAssembler:
