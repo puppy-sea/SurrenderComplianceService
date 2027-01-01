@@ -679,5 +679,277 @@ call_gateway → parse → 抽到具体原因（4 类之一）→ 直接用，�
 |------|------|
 | 节点脚手架重复（P1-6）——intent/reason 的 span 生命周期可共享 helper | 下个 PR |
 | 测试替身 4 文件复制（P1-9）—— FakeProvider 等 | 下个 PR |
-| eval harness 只 50 条，mock 规则保证黑产误判=0 而非真 LLM 保证 | 扩 500 条 + 真 LLM 跑时解决 |
-ENDTEE
+| eval harness 只 50 条，mock 规则保证黑产误判=0 而非真 LLM 保证 | 扩 500 条时解决 |
+
+---
+
+# 第四部分 — Phase 3：RAG core + ④事实组装 + ⑤话术生成 + ⑥合规闸门
+
+> 文件：rag/ 6 个 + compliance/ 2 个 + tools/ 3 个 mock + graph/nodes/ 3 个新节点
+> 前置：读完第一~三部分
+> 状态：双轴审查 + 复审 + 2 个回归修复后（a2fc87d），341/341 绿
+
+---
+
+## 阅读顺序
+
+```
+⑰ rag/store.py           （10 分钟） Milvus 封装 + 原始 COSINE 分
+⑱ rag/embeder.py         （5 分钟）  DashScope embedding（async）
+⑲ rag/retrievers.py      （15 分钟） 双路融合——修掉 JMU 的 BM25 重建 bug
+⑳ rag/qa.py              （15 分钟） 双短路 + citation 出站校验 ← 最重要
+㉑ rag/factory.py + build.py （5 分钟） 管线装配 + 离线索引
+㉒ tools/calc_sv.py / get_docs / policy_terms （5 分钟） 三个 mock 工具
+㉓ graph/nodes/fact_assembly.py （10 分钟） ④ 三工具并行 + 降级
+㉔ graph/nodes/notice_generation.py （10 分钟） ⑤ RAG→Gateway
+㉕ compliance/must_say.py + forbidden_words.py （10 分钟） 规则层
+㉖ graph/nodes/compliance_gate.py （15 分钟） ⑥ 三层闸门 + 修复循环
+```
+
+---
+
+## ⑰ rag/store.py — Milvus 封装
+
+**读什么**：`VectorStore` 类（:23）——`__init__(host, port)` → `client` 懒加载（:42）——**import 时不连接**（Milvus 没起也不崩）。
+
+**核心设计**（:109 `search()`）：向 Milvus 发 search 请求 → 返回的 `hit["distance"]` 就是**原始 COSINE 分**，存进 doc dict 的 `"score"` 字段。这个原始分**后面用来做阈值判定**——记住这一点。
+
+**复查问自己**：为什么 lazy client？（答案：builder 可能在没有 Milvus 的测试环境构造 pipeline——import 不崩是硬要求）
+
+---
+
+## ⑱ rag/embeder.py — embedding
+
+**一个关键点**：`async def embed()`（:36）不是同步的——内部用 `asyncio.to_thread(self._embed_sync, texts)` 包装 DashScope 的同步 SDK 调用（:54）。这是 Phase 3 复审的修复——之前是同步函数，阻塞事件循环。
+
+**空 api_key 的占位路径**（:36 附近）：返回 `_PLACEHOLDER_DIM` 维的零向量（:19）——让测试/无 key 环境不崩。
+
+---
+
+## ⑲ rag/retrievers.py — 双路融合（复用的核心）
+
+**这文件是整个 RAG 的灵魂**——RAG-JMU 的融合逻辑照搬，但是**修了一个关键 bug**：
+
+| | RAG-JMU（原版） | 本实现 |
+|---|---|---|
+| BM25 索引 | 每次查询重建（性能 bug） | **`__init__` 建一次**（:82-85），查询只打分（:120） |
+| 融合 | min-max 归一化加权 | 同（0.8 向量 + 0.2 BM25，:23 `ALPHA`） |
+| 返回 | 归一化融合分 | 返回 `(doc_dict, fusion_score)` 元组——**doc 里保留原始 COSINE 的 `score`** |
+
+**关键区分**（必须理解）：
+- `retrieve()` 返回的**第二个值 fusion_score** → 只用于**排序**
+- doc dict 里的 `score` → **原始 COSINE** → 用于 **0.45 阈值判定**
+
+**复查问自己**：阈值判定用的是哪个分？（答案：`qa.py` 里 `retrieved[0].get("score")` —— 原始 COSINE，不是 fusion_score）
+
+---
+
+## ⑳ rag/qa.py — 双短路 + citation 出站校验（最重要）
+
+### 双短路（`assemble()` :36）
+
+```python
+if not retrieved:                       # 短路 1：空结果
+    return self._fallback_result()      # → 人工审核模板
+top1_score = retrieved[0].get("score", 0.0)   # 原始 COSINE
+if top1_score < self.score_threshold:   # 短路 2：分数 < 0.45
+    return self._fallback_result()      # → 人工审核模板
+```
+
+两个短路都**不调 LLM**——这是架构文档 §2-功能5 的硬要求"必须命中才出话术"。
+
+### citation 出站校验（`verify_citations()` :72）
+
+**正则**（:17）：`r"\[(script_\d{3}|script_fallback_\d{3})\]"` —— Phase 3 审查修复：原版 `\[([^\]]+)\]` 太宽，`[随便写]` 也匹配。现在**只认 script_NNN 格式**。
+
+**校验逻辑**：LLM 输出里引用的 citation_id 必须在本轮检索到的 id 集合里（`valid_ids`）——不在的从文本里剔除。
+
+**复查问自己**：如果 LLM 幻觉了一个 `[依据保单第3条]` 会怎样？（答案：正则不匹配 → 原样保留在文本里 → 合规闸门的语义裁判会处理它）
+
+---
+
+## ㉑ rag/factory.py + build.py — 装配与离线索引
+
+**factory.py**（:70 `create_qa_pipeline(api_key)`）：把 embeder + store + retriever + assembler 的装配收敛到一个函数——`graph/builder.py` 和 `rag/build.py` 都调它（Phase 3 审查修复：之前两处各拼一遍）。
+
+**build.py**（:26 `build_index()`）：离线索引——load JSON → embed → store。**防御**：`--force` 才允许覆盖已存在的 collection；不然拒绝（防 JMU "默认入口全量重建"的坑）。
+
+---
+
+## ㉒ tools/ 三个 mock 工具
+
+| 工具 | 返回 | 失败注入 |
+|------|------|---------|
+| `calc_sv.py` | `{应退, 已交, 差额, 阶段}` | `_fail=True` 时抛错 |
+| `get_docs.py` | 材料清单 list[str] | 同 |
+| `policy_terms.py` | 条款要点 str | 同 |
+
+三个都是 `@trace_span("tool.xxx")` 装饰——所以 span 树自动有 `tool.calc_sv` 等节点。
+
+---
+
+## ㉓ graph/nodes/fact_assembly.py — ④ 事实组装
+
+**核心**（:41 `fact_assembly_node`）：
+
+```python
+sv_task = _try_calc_sv(...)      # 三个 _try_* 各自包 try/except
+docs_task = _try_get_docs(...)   # → 失败返回降级常量
+terms_task = _try_policy_terms(...)
+await asyncio.gather(...)        # 并行三工具
+```
+
+**降级口径**（:19-37）——一个工具挂了，另外两个照常返回，**节点不崩**：
+- calc_sv 失败 → `{"应退": "以核保为准", ...}`（不给数字）
+- get_docs 失败 → 标准兜底清单
+- policy_terms 失败 → 通用模板
+
+**复审细节**：`insurance_type = state.get("insurance_type", "重疾")`（:60）——Phase 3 审查修复去掉了硬编码"重疾"→ 从 state 读（policy_check 通过时回填）。
+
+---
+
+## ㉔ graph/nodes/notice_generation.py — ⑤ 话术生成
+
+**流程**（:27）：构造 query_ctx → 检索（`rag.search` span + `rag.rerank` 嵌套 span）→ `assembler.assemble()` → 若 fallback 直接返回（不调 LLM）→ 否则调 `gateway.generate(task_type="notice_generation")` → `verify_citations()` → 返回。
+
+**⚠️ 复审修复点**（:67-72）：`with parent.child("rag.search") as rag_span:` **才能** `rag_span.child("rag.rerank")`——`SpanContext` 没有 `.child()`（只有 `Span` 有）。原代码 `search_span.child(...)` 在有 trace 时 AttributeError。
+
+**复查问自己**：为什么 fallback 路径不调 LLM？（答案：双短路已经判定没合适模板 → 用了人工审核模板 → 调 LLM 只会增加成本和幻觉风险）
+
+---
+
+## ㉕ compliance/ — 规则层（确定性，不依赖模型）
+
+### must_say.py — `check_must_say(text, items)`
+返回**缺失**的 must-say 项列表。空列表 = 通过。`_fuzzy_match`（:36）处理措辞变体。
+
+### forbidden_words.py — AC 自动机
+
+| 部分 | 位置 | 说明 |
+|------|------|------|
+| Trie 构建 | :42 | 每字一个节点，终结节点累积 output |
+| 失败链接 BFS | :51 | 标准 AC fail-link |
+| `scan()` | :69 | 主扫描（前缀匹配） |
+| 同音变体 | :95-106 | 独立 substring 扫描 —— 变体表在 `compliance_gate._HOMOPHONE_MAP` |
+
+**为什么变体独立扫描**：AC 主表存的是违禁词（"套现/返佣/代理退保"）；同音变体（"退宝"←"退保"）是另一张表——两遍扫描结果合并。**注意 "退保" 本身不在违禁词表里**（正常业务词），只有变体拦。
+
+---
+
+## ㉖ graph/nodes/compliance_gate.py — ⑥ 三层闸门（最核心的安全组件）
+
+**流程**（:56 `compliance_gate_node`）：
+
+```
+for attempt in range(MAX_REPAIR_ATTEMPTS + 1):    # 最多 1 次初检 + 2 次重写
+    ① must_say 检查 (guard.must_say span)
+    ② 违禁词 AC + 同音变体 (guard.forbidden span)
+    ③ 语义裁判 (guard.semantic span)   ← 只在 ①② 都过时才跑
+    通过 → return compliance_pass=True
+    不通过 → _rewrite() 调 Gateway 重写 → 下一轮
+耗尽 → SAFE_TEMPLATE + compliance_pass=False
+```
+
+**三个关键设计**：
+
+1. **层 3 只在 ①② 通过后跑**（:100 `if gateway is not None and current_ok`）——省一次 LLM 调用
+2. **语义裁判 fail-closed**（:151 `_guard_semantic`）—— Gateway 抛任何异常 → `return False`（按不合规处理）→ 重写 → 仍不过 → SAFE_TEMPLATE
+3. **SAFE_TEMPLATE**（:45）——最保守兜底话术：不含任何数字、承诺、诱导
+
+**复查问自己**：为什么三道闸门的顺序是 must-say → 违禁词 → 语义裁判？（答案：快到慢——规则先挡掉大多数，LLM 只处理规则漏网的）
+
+---
+
+## Phase 3 复查清单
+
+```
+□ store.py       — 能说出原始 COSINE 分存在 doc 的哪个字段
+□ embeder.py     — 能解释为什么要 async（不阻塞事件循环）
+□ retrievers.py  — 能说出 BM25 索引什么时候建（不是每次查询）
+□ qa.py          — 能画出双短路的两个分支（空/低分）各自返回什么
+□ qa.py          — 能说出 citation 正则只匹配什么格式
+□ fact_assembly  — 能说出三个工具各失败时降级成什么
+□ notice_gen     — 能解释 rag.search 和 rag.rerank 的嵌套关系
+□ compliance_gate — 能背出 3 层闸门的顺序 + fail-closed 在哪
+□ 端到端         — 能画出 ④→⑤→⑥ 的数据流（facts → prompt → notice_text）
+```
+
+---
+
+# 第五部分 — Phase 4：⑦意愿确认 + ⑧发退保链接
+
+> 文件：graph/nodes/confirm.py + send_link.py + tools/link_generator.py
+> 状态：双轴审查 + 复审 + 2 个回归修复后（a2fc87d），341/341 绿
+
+---
+
+## 阅读顺序
+
+```
+㉗ graph/nodes/confirm.py    （10 分钟） ⑦ 一次确认≠二次施压
+㉘ tools/link_generator.py   （10 分钟） mock 链接生成 + 幂等
+㉙ graph/nodes/send_link.py  （15 分钟） ⑧ 两段式 + 重试 + 落败登记
+```
+
+---
+
+## ㉗ graph/nodes/confirm.py — ⑦ 意愿确认
+
+**固定话术**（:22）：`CONFIRM_PROMPT = "以上是退保的全部后果，您确认要办理退保吗？"`
+- 测试显式禁止诱导词：`真的要退吗 / 建议再想想 / 不建议 / 劝你 / 请您三思…`（test_confirm.py）
+- **不调 LLM**——固定文本零幻觉
+
+**解析**（:67 `_parse_confirmation`）：**先扫取消词**（`不退了 / 算了 / 取消 / 再想想…`）→ 否则再看确认词 → 都不匹配 = 未确认（fail-closed）。
+
+**同步留存**（:64-66）：`confirm_text: user_input` 直接在返回 dict 里——没有 `asyncio.create_task` 的 fire-and-forget。§第三十五条可回溯。
+
+---
+
+## ㉘ tools/link_generator.py — mock 链接生成
+
+- `prepare(policy_no, serial_no)` → 确认单文本
+- `commit(policy_no, serial_no)` → `{link, token, expires_at}`
+- **幂等键**（:33）：`f"{policy_no}_{serial_no}"` —— 缓存命中直接返回同一链接
+- **没有 submit 方法**——第三十二条：只发链接不代提交
+
+---
+
+## ㉙ graph/nodes/send_link.py — ⑧ 发退保链接
+
+**入口守卫**（:79）：`if not state.get("user_confirmed"): return {}` —— 即使路由层被绕过也安全（双保险）。
+
+**两段式**：
+
+```python
+confirmation_sheet = await link_generator.prepare(...)   # 无条件调用（复审修复）
+result = await _commit_with_retry(...)                    # 重试 ≤3
+result["confirmation_sheet"] = confirmation_sheet        # 无条件写入（复审修复）
+```
+
+**重试策略**（:44 `_is_retryable`）：只对**连接错误**和 **429** 重试——不重试超时（调优文档 §4.2）。
+**3 次全败** → `needs_followup=True`（登记工单的占位标记——真实工单系统未接，已知债务）。
+
+**⚠️ 复审修复**：`prepare()` 原来在 `if parent is not None:` 分支里（被 span 存在性 gate）——无 trace 时 prepare 根本不调。修复后无条件调用。`confirmation_sheet` 也进了 state（`graph/state.py` 新字段）。
+
+---
+
+## Phase 4 复查清单
+
+```
+□ confirm.py    — 能说出"一次确认≠二次施压"在代码里怎么落
+□ confirm.py    — 能解释 _parse_confirmation 的顺序（先取消后确认）为什么
+□ link_gen      — 能说出幂等键是什么
+□ send_link     — 能说出重试只对什么错误生效（连接错/429）
+□ send_link     — 能说出 3 次全败后 state 怎么标
+□ e2e           — 能画出 ⑥→⑦→⑧→done 的完整路由
+```
+
+---
+
+## 已知债务（Phase 3/4 遗留）
+
+| 债务 | 状态 |
+|------|------|
+| 工单系统未接——needs_followup 只是 state 标记 | 真实工单 API 接入时做 |
+| eval harness 50 条（mock 保证） | 扩 500 条时解决 |
+| Milvus standalone / DashScope key 未配置（测试用 mock） | 部署时配真实值 |
