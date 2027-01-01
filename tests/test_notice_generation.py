@@ -219,3 +219,46 @@ class TestNoticeGenerationNode:
 
         assert "notice_text" in result
         assert "citations" in result
+
+    @pytest.mark.asyncio
+    async def test_insurance_type_from_state(self, tmp_path):
+        """insurance_type from state (not hardcoded "重疾") is used in query context."""
+        gateway = _mock_gateway()
+        retriever = _mock_retriever(_sample_retrieved())
+        assembler = _mock_assembler()
+
+        state: SurrenderState = {
+            "session_id": "s1",
+            "policy_no": "P001",
+            "insurance_type": "医疗",
+            "in_cooling_off": False,
+            "facts": {"stage": "期后"},
+        }
+
+        result = await notice_generation_node(
+            state, gateway=gateway, retriever=retriever, assembler=assembler,
+        )
+
+        # Verify insurance_type was passed to assembler
+        positional_args = assembler.assemble.call_args.args
+        assert positional_args[0]["insurance_type"] == "医疗"
+
+    @pytest.mark.asyncio
+    async def test_insurance_type_defaults_to_zhongji(self, tmp_path):
+        """When insurance_type not in state, defaults to "重疾"."""
+        gateway = _mock_gateway()
+        retriever = _mock_retriever(_sample_retrieved())
+        assembler = _mock_assembler()
+
+        state: SurrenderState = {
+            "session_id": "s1",
+            "policy_no": "P001",
+            "facts": {"stage": "期后"},
+        }
+
+        result = await notice_generation_node(
+            state, gateway=gateway, retriever=retriever, assembler=assembler,
+        )
+
+        positional_args = assembler.assemble.call_args.args
+        assert positional_args[0]["insurance_type"] == "重疾"

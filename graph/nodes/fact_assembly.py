@@ -56,8 +56,8 @@ async def fact_assembly_node(state: SurrenderState) -> dict:
     in_cooling_off = state.get("in_cooling_off", False)
     cancel_type = "cooling_off" if in_cooling_off else "normal"
 
-    # Infer a default insurance type (will be refined by reason_collect in future)
-    insurance_type = "重疾"
+    # Infer insurance type from state (set by policy_check), default to "重疾"
+    insurance_type = state.get("insurance_type", "重疾")
 
     # ── parallel gather with individual try/except ──
     sv_task = _try_calc_sv(policy_no, cancel_type)

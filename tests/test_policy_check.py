@@ -96,6 +96,34 @@ async def test_active_policy_passes_and_carries_cooling_off():
 
 
 @pytest.mark.asyncio
+async def test_active_policy_carries_insurance_type():
+    """ACTIVE 核验通过时 insurance_type 从保单 product_type 取（重疾→"重疾"）。"""
+    update = await policy_check_node(state_of(U1, P1))
+    assert update["policy_verified"] is True
+    assert update["insurance_type"] == "重疾"
+
+
+@pytest.mark.asyncio
+async def test_auto_select_single_policy_carries_insurance_type(tmp_path):
+    """单保单自动选中时 insurance_type 也从保单 product_type 回填。"""
+    path = tmp_path / "policies.json"
+    path.write_text(json.dumps([{
+        "policy_no": "POL_MED_1", "user_id": "user_med",
+        "product_name": "XX百万医疗险", "product_type": "医疗", "status": "ACTIVE",
+        "effective_date": "2025-03-01", "total_premium": 800.0,
+        "cash_value": 200.0, "sum_assured": 1000000.0, "in_cooling_off": False,
+        "insured_name": "测*", "insured_id_masked": "1101**********0000",
+    }], ensure_ascii=False), encoding="utf-8")
+    try:
+        reload_policies(path)
+        update = await policy_check_node(state_of("user_med", policy_no=""))
+        assert update["policy_verified"] is True
+        assert update["insurance_type"] == "医疗"
+    finally:
+        reload_policies()
+
+
+@pytest.mark.asyncio
 async def test_cooling_off_policy_passes_with_flag():
     update = await policy_check_node(state_of(U1, P2))
     assert update["policy_verified"] is True

@@ -85,9 +85,11 @@ async def policy_check_node(state: SurrenderState) -> dict:
                 "escalation_reason": f"{STATUS_ESCALATION_PREFIX}（{policy.status}）"}
 
     # ── 通过 ──
+    insurance_type = policy.product_type if policy.product_type else "通用"
     return {
         "policy_no": policy_no,
         "policy_verified": True,
                 "needs_selection": False,
         "in_cooling_off": bool(policy.in_cooling_off),
+        "insurance_type": insurance_type,
     }

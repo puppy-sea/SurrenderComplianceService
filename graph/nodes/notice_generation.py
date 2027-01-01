@@ -50,7 +50,7 @@ async def notice_generation_node(
     parent = current_span()
 
     # ── step 1: query context ──
-    insurance_type = "重疾"  # future: from state/domain
+    insurance_type = state.get("insurance_type", "重疾")
     stage_label = "犹豫期" if state.get("in_cooling_off") else "期后"
     cancel_reason = state.get("cancel_reason", "")
     facts = state.get("facts", {})

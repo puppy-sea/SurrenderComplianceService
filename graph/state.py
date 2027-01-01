@@ -53,6 +53,8 @@ class SurrenderState(TypedDict, total=False):
     # ── Phase 3: ④⑤⑥ 节点产出 ──
     # ④ fact_assembly → 事实组装结果
     facts: dict
+    # 险种（policy_check 从保单数据取，默认"通用"；④⑤ 用于检索条件）
+    insurance_type: str
     # ⑤ notice_generation → 话术文本 / 引用列表 / must-say 清单
     notice_text: str
     citations: list[str]
