@@ -8,6 +8,7 @@ Design (plan §Task 4):
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -21,9 +22,9 @@ DATA_PATH: Path = Path(__file__).parent.parent / "data" / "compliance_scripts.js
 COLLECTION_NAME: str = "compliance_scripts"
 
 
-def build_index(data_path: Path, store: VectorStore | None = None,
-                embeder: EmbeddingClient | None = None,
-                force: bool = False) -> int:
+async def build_index(data_path: Path, store: VectorStore | None = None,
+                    embeder: EmbeddingClient | None = None,
+                    force: bool = False) -> int:
     """Offline-only: load JSON → embed → create collection → upsert → verify.
 
     Args:
@@ -79,7 +80,7 @@ def build_index(data_path: Path, store: VectorStore | None = None,
     # ── embed ──
     texts = [s["content"] for s in scripts]
     print(f"Embedding {len(texts)} scripts...")
-    embeddings = embeder.embed(texts)
+    embeddings = await embeder.embed(texts)
     dim = len(embeddings[0])
 
     # ── create + upsert ──
@@ -120,4 +121,4 @@ def build_index(data_path: Path, store: VectorStore | None = None,
 def main() -> None:
     """CLI entry point: ``python -m rag.build [--force]``."""
     force = "--force" in sys.argv
-    build_index(DATA_PATH, force=force)
+    asyncio.run(build_index(DATA_PATH, force=force))

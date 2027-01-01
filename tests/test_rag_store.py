@@ -20,7 +20,8 @@ from rag.store import VectorStore
 class TestEmbeddingClient:
     """Tests for EmbeddingClient (DashScope text-embedding wrapper)."""
 
-    def test_embed_returns_correct_dimensions(self):
+    @pytest.mark.asyncio
+    async def test_embed_returns_correct_dimensions(self):
         """Embed a list of texts — returns vectors of expected count and dimension."""
         fake_embeddings = [
             [0.1] * 1024,
@@ -37,34 +38,37 @@ class TestEmbeddingClient:
             ]},
         }):
             client = EmbeddingClient(api_key="test-key")
-            result = client.embed(["text1", "text2", "text3"])
+            result = await client.embed(["text1", "text2", "text3"])
 
         assert len(result) == 3
         assert all(len(v) == 1024 for v in result)
         assert result[0] == fake_embeddings[0]
 
-    def test_embed_single_text_returns_one_vector(self):
+    @pytest.mark.asyncio
+    async def test_embed_single_text_returns_one_vector(self):
         """Embed a single text — returns one vector."""
         with patch("dashscope.TextEmbedding.call", return_value={
             "status_code": 200,
             "output": {"embeddings": [{"embedding": [0.5] * 768}]},
         }):
             client = EmbeddingClient(api_key="test-key")
-            result = client.embed(["hello"])
+            result = await client.embed(["hello"])
 
         assert len(result) == 1
         assert len(result[0]) == 768
 
-    def test_embed_empty_list_returns_empty(self):
+    @pytest.mark.asyncio
+    async def test_embed_empty_list_returns_empty(self):
         """Embed empty list — returns empty list, no API call."""
         client = EmbeddingClient(api_key="test-key")
         with patch("dashscope.TextEmbedding.call") as mock_call:
-            result = client.embed([])
+            result = await client.embed([])
             mock_call.assert_not_called()
 
         assert result == []
 
-    def test_embed_uses_configured_model(self):
+    @pytest.mark.asyncio
+    async def test_embed_uses_configured_model(self):
         """EmbeddingClient passes the configured model name to DashScope."""
         seen_kwargs = {}
 
@@ -77,9 +81,20 @@ class TestEmbeddingClient:
 
         with patch("dashscope.TextEmbedding.call", side_effect=_capture):
             client = EmbeddingClient(api_key="test-key", model="text-embedding-v4")
-            client.embed(["test"])
+            await client.embed(["test"])
 
         assert seen_kwargs.get("model") == "text-embedding-v4"
+
+    def test_empty_api_key_returns_placeholder_vectors(self):
+        """When api_key is empty, returns zero placeholder vectors — no DashScope call."""
+        client = EmbeddingClient(api_key="")
+        # embed is async but placeholder path returns immediately (no await needed for sync check,
+        # but it's still a coroutine)
+        import asyncio
+        result = asyncio.run(client.embed(["text1", "text2"]))
+        assert len(result) == 2
+        assert all(len(v) == 1024 for v in result)
+        assert all(all(x == 0.0 for x in v) for v in result)
 
 
 # ─── VectorStore ─────────────────────────────────────────────────────────────

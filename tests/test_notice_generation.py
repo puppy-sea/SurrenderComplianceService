@@ -31,7 +31,7 @@ def _mock_gateway(text: str = "根据话术[script_001]，退保后保障终止�
 
 def _mock_retriever(docs: list[tuple[dict, float]] | None = None) -> MagicMock:
     r = MagicMock(spec=HybridRetriever)
-    r.retrieve.return_value = docs or []
+    r.retrieve = AsyncMock(return_value=docs or [])
     return r
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -19,7 +19,7 @@ from rag.build import build_index, main
 
 def _fake_embeder():
     emb = MagicMock()
-    emb.embed.return_value = [[0.1, 0.2, 0.3, 0.4]]
+    emb.embed = AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
     return emb
 
 
@@ -68,13 +68,14 @@ def _sample_data(tmp_path: Path) -> Path:
 class TestBuildIndex:
     """build_index: load JSON → embed → create → upsert → verify."""
 
-    def test_build_creates_collection_and_inserts(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_build_creates_collection_and_inserts(self, tmp_path):
         """Happy path: build creates collection, embeds, and inserts all docs."""
         data_path = _sample_data(tmp_path)
         store = _fake_store()
         emb = _fake_embeder()
 
-        build_index(data_path, store=store, embeder=emb, force=False)
+        await build_index(data_path, store=store, embeder=emb, force=False)
 
         store.create_collection.assert_called_once()
         store.upsert.assert_called_once()
@@ -83,39 +84,43 @@ class TestBuildIndex:
         docs_arg = call_args[0][1]  # positional: (collection_name, docs, embeddings)
         assert len(docs_arg) == 2
 
-    def test_build_refuses_overwrite_without_force(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_build_refuses_overwrite_without_force(self, tmp_path):
         """Without --force, refuse to overwrite an existing collection."""
         data_path = _sample_data(tmp_path)
         store = _fake_store(has_collection=True)
         emb = _fake_embeder()
 
         with pytest.raises(SystemExit):
-            build_index(data_path, store=store, embeder=emb, force=False)
+            await build_index(data_path, store=store, embeder=emb, force=False)
 
         store.create_collection.assert_not_called()
 
-    def test_build_force_overwrites_existing_collection(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_build_force_overwrites_existing_collection(self, tmp_path):
         """With --force, drop old collection and rebuild."""
         data_path = _sample_data(tmp_path)
         store = _fake_store(has_collection=True)
         emb = _fake_embeder()
 
-        build_index(data_path, store=store, embeder=emb, force=True)
+        await build_index(data_path, store=store, embeder=emb, force=True)
 
         store.drop_collection.assert_called_once()
         store.create_collection.assert_called_once()
         store.upsert.assert_called_once()
 
-    def test_build_rejects_missing_data_file(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_build_rejects_missing_data_file(self, tmp_path):
         """Refuse to build if the data file doesn't exist."""
         data_path = tmp_path / "missing.json"
         store = _fake_store()
         emb = _fake_embeder()
 
         with pytest.raises(SystemExit):
-            build_index(data_path, store=store, embeder=emb, force=True)
+            await build_index(data_path, store=store, embeder=emb, force=True)
 
-    def test_build_rejects_invalid_json(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_build_rejects_invalid_json(self, tmp_path):
         """Refuse to build if the data file is not valid JSON."""
         bad_path = tmp_path / "bad.json"
         bad_path.write_text("not json {{{", encoding="utf-8")
@@ -123,9 +128,10 @@ class TestBuildIndex:
         emb = _fake_embeder()
 
         with pytest.raises(SystemExit):
-            build_index(bad_path, store=store, embeder=emb, force=True)
+            await build_index(bad_path, store=store, embeder=emb, force=True)
 
-    def test_build_rejects_non_list_json(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_build_rejects_non_list_json(self, tmp_path):
         """Refuse to build if JSON is not a list."""
         path = tmp_path / "obj.json"
         path.write_text('{"a": 1}', encoding="utf-8")
@@ -133,7 +139,7 @@ class TestBuildIndex:
         emb = _fake_embeder()
 
         with pytest.raises(SystemExit):
-            build_index(path, store=store, embeder=emb, force=True)
+            await build_index(path, store=store, embeder=emb, force=True)
 
     def test_main_accepts_force_flag(self, tmp_path):
         """CLI: python -m rag.build --force works."""

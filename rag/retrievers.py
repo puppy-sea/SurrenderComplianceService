@@ -89,13 +89,13 @@ class HybridRetriever:
 
     # ── search paths ──
 
-    def _search_vector(self, query: str, filter_expr: str | None = None
-                       ) -> list[tuple[dict, float]]:
+    async def _search_vector(self, query: str, filter_expr: str | None = None
+                            ) -> list[tuple[dict, float]]:
         """Vector search via Milvus (top candidate_k by COSINE)."""
         if self.embeder is None:
             return []
 
-        query_vec = self.embeder.embed([query])[0]
+        query_vec = (await self.embeder.embed([query]))[0]
         search_kwargs: dict = {
             "collection_name": "compliance_scripts",
             "query_vector": query_vec,
@@ -135,7 +135,7 @@ class HybridRetriever:
 
     # ── fusion ──
 
-    def retrieve(self, query: str, filter_expr: str | None = None,
+    async def retrieve(self, query: str, filter_expr: str | None = None,
                  top_k: int | None = None) -> list[tuple[dict, float]]:
         """Dual-recall → normalise → weighted fuse → dedup → top_k.
 
@@ -145,7 +145,7 @@ class HybridRetriever:
         if top_k is None:
             top_k = self.top_k
 
-        vec_hits = self._search_vector(query, filter_expr=filter_expr)
+        vec_hits = await self._search_vector(query, filter_expr=filter_expr)
         kw_hits = self._search_bm25(query)
 
         if not vec_hits and not kw_hits:

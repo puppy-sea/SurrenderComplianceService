@@ -70,7 +70,7 @@ async def notice_generation_node(
     with rag_span:
         if retriever is not None:
             query_text = f"{insurance_type} {stage_label} 退保 {cancel_reason}"
-            retrieved_tuples = retriever.retrieve(query_text, top_k=5)
+            retrieved_tuples = await retriever.retrieve(query_text, top_k=5)
             retrieved = [t[0] for t in retrieved_tuples]
         else:
             retrieved = []

@@ -5,7 +5,7 @@ BM25 index built once at __init__, not rebuilt per query.
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -85,7 +85,7 @@ def _mock_embeder():
                 result.append(EMBEDS["c001"])
         return result
 
-    embeder.embed.side_effect = _embed
+    embeder.embed = AsyncMock(side_effect=_embed)
     return embeder
 
 
@@ -100,7 +100,8 @@ class TestHybridRetriever:
         """Ensure jieba is available — no patching needed for real jieba."""
         yield
 
-    def test_retrieve_returns_results_for_matching_query(self):
+    @pytest.mark.asyncio
+    async def test_retrieve_returns_results_for_matching_query(self):
         """Query about 退保 returns non-empty results from the corpus."""
         store = MagicMock(spec=VectorStore)
         store.search.return_value = [
@@ -111,7 +112,7 @@ class TestHybridRetriever:
         embeder = _mock_embeder()
 
         retriever = HybridRetriever(store=store, docs=CORPUS, embeder=embeder)
-        results = retriever.retrieve("退保后保障会怎样")
+        results = await retriever.retrieve("退保后保障会怎样")
 
         assert len(results) > 0
         # Each result is (doc_dict, fusion_score)
@@ -119,7 +120,8 @@ class TestHybridRetriever:
         assert "text" in doc
         assert isinstance(score, float)
 
-    def test_bm25_index_built_once_at_init(self):
+    @pytest.mark.asyncio
+    async def test_bm25_index_built_once_at_init(self):
         """BM25 index is built at __init__ time, not rebuilt on each retrieve."""
         store = _mock_store([
             {"text": CORPUS[0]["text"], "citation_id": "c001",
@@ -136,20 +138,22 @@ class TestHybridRetriever:
 
         # Second retrieve should use the same index
         first_bm25 = retriever.bm25
-        retriever.retrieve("退保")
+        await retriever.retrieve("退保")
         assert retriever.bm25 is first_bm25  # Same object, not rebuilt
 
-    def test_retrieve_empty_corpus_returns_empty(self):
+    @pytest.mark.asyncio
+    async def test_retrieve_empty_corpus_returns_empty(self):
         """Empty corpus → retrieve returns empty list."""
         store = _mock_store([])
         embeder = _mock_embeder()
 
         retriever = HybridRetriever(store=store, docs=[], embeder=embeder)
-        results = retriever.retrieve("退保")
+        results = await retriever.retrieve("退保")
 
         assert results == []
 
-    def test_retrieve_dedup_merges_vector_and_bm25(self):
+    @pytest.mark.asyncio
+    async def test_retrieve_dedup_merges_vector_and_bm25(self):
         """Docs that appear in both vector and BM25 results are deduplicated."""
         store = MagicMock(spec=VectorStore)
         store.search.return_value = [
@@ -164,13 +168,14 @@ class TestHybridRetriever:
 
         # Query that should hit the corpus via both paths
         retriever = HybridRetriever(store=store, docs=CORPUS, embeder=embeder)
-        results = retriever.retrieve("退保 保障 终止")
+        results = await retriever.retrieve("退保 保障 终止")
 
         # Should be deduped (no duplicate citation_ids)
         cids = [r[0]["citation_id"] for r in results]
         assert len(cids) == len(set(cids))
 
-    def test_retrieve_respects_top_k(self):
+    @pytest.mark.asyncio
+    async def test_retrieve_respects_top_k(self):
         """retrieve returns at most top_k results."""
         store = MagicMock(spec=VectorStore)
         store.search.return_value = [
@@ -182,24 +187,26 @@ class TestHybridRetriever:
         embeder = _mock_embeder()
 
         retriever = HybridRetriever(store=store, docs=CORPUS, embeder=embeder, top_k=3)
-        results = retriever.retrieve("退保相关咨询")
+        results = await retriever.retrieve("退保相关咨询")
 
         assert len(results) <= 3
 
-    def test_filter_expr_passed_to_vector_search(self):
+    @pytest.mark.asyncio
+    async def test_filter_expr_passed_to_vector_search(self):
         """filter_expr is forwarded to VectorStore.search."""
         store = MagicMock(spec=VectorStore)
         store.search.return_value = []
         embeder = _mock_embeder()
 
         retriever = HybridRetriever(store=store, docs=CORPUS, embeder=embeder)
-        retriever.retrieve("退保", filter_expr='insurance_type == "重疾"')
+        await retriever.retrieve("退保", filter_expr='insurance_type == "重疾"')
 
         # Verify the filter was passed through
         call_kwargs = store.search.call_args.kwargs
         assert call_kwargs.get("filter_expr") == 'insurance_type == "重疾"'
 
-    def test_retrieve_scores_are_normalized(self):
+    @pytest.mark.asyncio
+    async def test_retrieve_scores_are_normalized(self):
         """Fusion scores are in [0, 1] range after min-max normalization."""
         store = MagicMock(spec=VectorStore)
         store.search.return_value = [
@@ -213,12 +220,13 @@ class TestHybridRetriever:
         embeder = _mock_embeder()
 
         retriever = HybridRetriever(store=store, docs=CORPUS, embeder=embeder)
-        results = retriever.retrieve("退保 保障 终止 材料")
+        results = await retriever.retrieve("退保 保障 终止 材料")
 
         for _, score in results:
             assert 0.0 <= score <= 1.0
 
-    def test_retrieve_returns_list_of_tuples(self):
+    @pytest.mark.asyncio
+    async def test_retrieve_returns_list_of_tuples(self):
         """retrieve returns List[Tuple[dict, float]] format."""
         store = MagicMock(spec=VectorStore)
         store.search.return_value = [
@@ -229,7 +237,7 @@ class TestHybridRetriever:
         embeder = _mock_embeder()
 
         retriever = HybridRetriever(store=store, docs=CORPUS, embeder=embeder)
-        results = retriever.retrieve("退保")
+        results = await retriever.retrieve("退保")
 
         assert isinstance(results, list)
         assert len(results) > 0
