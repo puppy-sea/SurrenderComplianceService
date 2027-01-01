@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from rag.embeder import EmbeddingClient
+from rag.factory import build_docs
 from rag.store import VectorStore
 
 # Default data path — relative to project root
@@ -87,17 +88,7 @@ async def build_index(data_path: Path, store: VectorStore | None = None,
     print(f"Creating collection '{COLLECTION_NAME}' with dimension {dim}...")
     store.create_collection(COLLECTION_NAME, dim=dim)
 
-    docs = [
-        {
-            "text": s["content"],
-            "citation_id": s["citation"],
-            "category": s.get("category", ""),
-            "stage": s.get("stage", ""),
-            "insurance_type": s.get("insurance_type", ""),
-            "version": s.get("version", "v1.0"),
-        }
-        for s in scripts
-    ]
+    docs, _fallback = build_docs(scripts)
 
     count = store.upsert(COLLECTION_NAME, docs, embeddings)
     print(f"Inserted {count} documents into '{COLLECTION_NAME}'.")

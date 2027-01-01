@@ -9,9 +9,7 @@ placeholders based on whether gateway is injected.
 """
 from __future__ import annotations
 
-import json
 import os
-from pathlib import Path
 
 from langgraph.graph import END, START, StateGraph
 
@@ -75,28 +73,9 @@ def build_graph(gateway=None, collector=None) -> StateGraph:
     if gateway is not None:
         api_key = os.environ.get("DASHSCOPE_API_KEY", "")
         if api_key:
-            from rag.embeder import EmbeddingClient
-            from rag.qa import QAAssembler
-            from rag.retrievers import HybridRetriever
-            from rag.store import VectorStore
+            from rag.factory import create_qa_pipeline
 
-            store = VectorStore()
-            embeder = EmbeddingClient(api_key=api_key)
-            data_path = Path(__file__).parent.parent / "data" / "compliance_scripts.json"
-            scripts = json.loads(data_path.read_text(encoding="utf-8"))
-            fallback = next((s for s in scripts if s.get("stage") == "fallback"), scripts[0])
-            fallback_doc = {
-                "text": fallback.get("content", ""),
-                "citation_id": fallback.get("citation", "script_fallback_001"),
-            }
-            retriever = HybridRetriever(store=store, docs=[
-                {"text": s["content"], "citation_id": s["citation"],
-                 "category": s.get("category", ""), "stage": s.get("stage", ""),
-                 "insurance_type": s.get("insurance_type", ""),
-                 "version": s.get("version", "v1.0")}
-                for s in scripts
-            ], embeder=embeder)
-            assembler = QAAssembler(fallback_script=fallback_doc)
+            retriever, assembler = create_qa_pipeline(api_key=api_key)
         else:
             retriever = None
             assembler = None

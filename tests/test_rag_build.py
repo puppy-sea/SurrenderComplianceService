@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from rag.build import build_index, main
+from rag.factory import build_docs, create_qa_pipeline
 
 
 # ── test doubles ─────────────────────────────────────────────────────────────
@@ -167,3 +168,76 @@ class TestBuildIndex:
              patch("sys.argv", ["rag.build"]):
             with pytest.raises(SystemExit):
                 main()
+
+
+# ── factory tests ────────────────────────────────────────────────────────────
+
+
+class TestBuildDocs:
+    """build_docs: shared doc-schema builder used by builder.py and build.py."""
+
+    def test_build_docs_matches_schema(self, tmp_path):
+        """build_docs returns doc dicts matching the Milvus/retriever schema."""
+        data_path = _sample_data(tmp_path)
+        scripts = json.loads(data_path.read_text(encoding="utf-8"))
+
+        docs, fallback = build_docs(scripts)
+
+        assert len(docs) == 2
+        for doc in docs:
+            assert "text" in doc
+            assert "citation_id" in doc
+            assert "category" in doc
+            assert "stage" in doc
+            assert "insurance_type" in doc
+            assert "version" in doc
+            assert doc["version"] == "v1.0"
+
+    def test_build_docs_fallback_doc_has_expected_keys(self, tmp_path):
+        """Fallback doc includes text and citation_id."""
+        data_path = _sample_data(tmp_path)
+        scripts = json.loads(data_path.read_text(encoding="utf-8"))
+
+        _, fallback = build_docs(scripts)
+
+        assert "text" in fallback
+        assert "citation_id" in fallback
+        assert fallback["citation_id"] == "script_001"
+
+    def test_build_docs_selects_fallback_by_stage(self, tmp_path):
+        """When a script with stage='fallback' exists, it's selected as fallback."""
+        data = [
+            {
+                "id": "s1", "category": "退保", "stage": "notice",
+                "insurance_type": "重疾", "content": "退保后保障终止。",
+                "citation": "script_001", "version": "v1.0",
+            },
+            {
+                "id": "s2", "category": "兜底", "stage": "fallback",
+                "insurance_type": "通用", "content": "客服将联系您。",
+                "citation": "script_fallback_001", "version": "v1.0",
+            },
+        ]
+        path = tmp_path / "with_fallback.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        scripts = json.loads(path.read_text(encoding="utf-8"))
+
+        docs, fallback = build_docs(scripts)
+
+        assert fallback["citation_id"] == "script_fallback_001"
+        assert fallback["text"] == "客服将联系您。"
+        assert len(docs) == 2
+
+    def test_build_docs_defaults_version_to_v1(self, tmp_path):
+        """When version field is missing from source, defaults to 'v1.0'."""
+        data = [{
+            "id": "s1", "category": "退保", "stage": "notice",
+            "insurance_type": "重疾", "content": "test",
+            "citation": "script_001",
+        }]
+        path = tmp_path / "no_version.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        scripts = json.loads(path.read_text(encoding="utf-8"))
+
+        docs, _ = build_docs(scripts)
+        assert docs[0]["version"] == "v1.0"
