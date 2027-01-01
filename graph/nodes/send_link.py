@@ -26,6 +26,17 @@ logger = logging.getLogger(__name__)
 # Maximum retry attempts for commit (per plan: ≤3)
 MAX_COMMIT_RETRIES = 3
 
+# Module-level singleton for idempotency across graph invocations
+_default_link_generator: LinkGenerator | None = None
+
+
+def _get_default_generator() -> LinkGenerator:
+    """Return the module-level singleton LinkGenerator."""
+    global _default_link_generator
+    if _default_link_generator is None:
+        _default_link_generator = LinkGenerator()
+    return _default_link_generator
+
 # Retryable error types / patterns
 _RETRYABLE_STATUS_CODES = {429}
 
@@ -72,7 +83,7 @@ async def send_link_node(
     serial_no = state.get("serial_no", state.get("session_id", "unknown"))
 
     if link_generator is None:
-        link_generator = LinkGenerator()
+        link_generator = _get_default_generator()
 
     # ── Span: action.send_link ──
     if parent is not None:
@@ -80,11 +91,13 @@ async def send_link_node(
         with send_ctx as send_span:
             # Phase 1: prepare
             with send_span.child("action.send_link.prepare"):
-                _confirmation_sheet = await link_generator.prepare(policy_no, serial_no)
+                confirmation_sheet = await link_generator.prepare(policy_no, serial_no)
 
             # Phase 2: commit with retry
             with send_span.child("action.send_link.commit"):
                 result = await _commit_with_retry(link_generator, policy_no, serial_no)
+            # Surface the confirmation sheet to the user (messages appended by caller)
+            result["confirmation_sheet"] = confirmation_sheet
     else:
         result = await _commit_with_retry(link_generator, policy_no, serial_no)
 
@@ -109,6 +122,7 @@ async def _commit_with_retry(
             return {
                 "link_token": commit_result["token"],
                 "link_url": commit_result["link"],
+                "needs_followup": False,
             }
         except Exception as exc:
             last_error = exc
