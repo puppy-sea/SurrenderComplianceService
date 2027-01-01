@@ -1,11 +1,12 @@
-"""build_graph — LangGraph 接线（骨架 + 真节点 + Phase 3 nodes）
+"""build_graph — LangGraph 接线（骨架 + 真节点 + Phase 3 + Phase 4 nodes）
 
 START → intent → policy_check → reason_collect → fact_assembly →
-notice_generation → compliance_gate → done/escalate.
+notice_generation → compliance_gate → confirm → send_link → done.
 
 ④ fact_assembly / ⑤ notice_generation / ⑥ compliance_gate are real
-node implementations. The LLM nodes (①③) switch between real gateway and
-placeholders based on whether gateway is injected.
+node implementations. ⑦ confirm / ⑧ send_link are Phase 4 additions.
+The LLM nodes (①③) switch between real gateway and placeholders based
+on whether gateway is injected.
 """
 from __future__ import annotations
 
@@ -15,11 +16,13 @@ from langgraph.graph import END, START, StateGraph
 
 from graph.edges import (
     route_after_compliance_gate,
+    route_after_confirm,
     route_after_fact_assembly,
     route_after_intent,
     route_after_notice_generation,
     route_after_policy_check,
     route_after_reason,
+    route_after_send_link,
 )
 from graph.nodes import (
     make_intent_node,
@@ -30,15 +33,18 @@ from graph.nodes import (
     placeholder_reason_collect,
 )
 from graph.nodes.compliance_gate import compliance_gate_node
+from graph.nodes.confirm import confirm_node
 from graph.nodes.fact_assembly import fact_assembly_node
 from graph.nodes.notice_generation import notice_generation_node
 from graph.nodes.policy_check import policy_check_node
+from graph.nodes.send_link import send_link_node
 from graph.state import SurrenderState
 
 
 def build_graph(gateway=None, collector=None) -> StateGraph:
     """组装退保链路：START → intent → policy_check → reason_collect
-    → fact_assembly → notice_generation → compliance_gate → done。
+    → fact_assembly → notice_generation → compliance_gate
+    → confirm → send_link → done。
 
     Args:
         gateway: LLM Gateway；None 时 LLM 节点退占位（骨架模式）。
@@ -50,7 +56,9 @@ def build_graph(gateway=None, collector=None) -> StateGraph:
     - reason_collect → 完成: fact_assembly / escalation: escalate
     - fact_assembly → 完成: notice_generation / escalation: escalate
     - notice_generation → 完成: compliance_gate / escalation: escalate
-    - compliance_gate → 合规: done / 不合规: escalate
+    - compliance_gate → 合规: confirm / 不合规: escalate
+    - confirm → 确认: send_link / 取消: done
+    - send_link → 完成: done
     """
     graph = StateGraph(SurrenderState)
 
@@ -102,6 +110,13 @@ def build_graph(gateway=None, collector=None) -> StateGraph:
     graph.add_node("escalate", placeholder_escalate)
     graph.add_node("done", placeholder_done)
 
+    # ── Phase 4 nodes (⑦⑧) ──
+    graph.add_node("confirm", confirm_node)
+    # send_link wrapped to inject link_generator (None = default)
+    async def _send_link(state):
+        return await send_link_node(state)
+    graph.add_node("send_link", _send_link)
+
     # ── wiring ──
     graph.add_edge(START, "intent")
     graph.add_conditional_edges(
@@ -132,7 +147,17 @@ def build_graph(gateway=None, collector=None) -> StateGraph:
     graph.add_conditional_edges(
         "compliance_gate",
         route_after_compliance_gate,
-        {"escalate": "escalate", "done": "done"},
+        {"confirm": "confirm", "escalate": "escalate"},
+    )
+    graph.add_conditional_edges(
+        "confirm",
+        route_after_confirm,
+        {"send_link": "send_link", "done": "done"},
+    )
+    graph.add_conditional_edges(
+        "send_link",
+        route_after_send_link,
+        {"done": "done"},
     )
     graph.add_edge("escalate", END)
     graph.add_edge("done", END)

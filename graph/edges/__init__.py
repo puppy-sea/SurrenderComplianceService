@@ -80,9 +80,25 @@ def route_after_notice_generation(state: SurrenderState) -> str:
 
 
 def route_after_compliance_gate(state: SurrenderState) -> str:
-    """compliance_gate 之后的路由：合规且无 escalation → done；否则 → escalate。"""
+    """compliance_gate 之后的路由：合规且无 escalation → confirm；否则 → escalate。
+
+    Phase 4: 合规 → ⑦ confirm（不再是 done）。"""
     if _must_escalate(state):
         return "escalate"
     if state.get("compliance_pass"):
-        return "done"
+        return "confirm"
     return "escalate"
+
+
+def route_after_confirm(state: SurrenderState) -> str:
+    """confirm 之后的路由：确认 → send_link；取消/未确认 → done。
+
+    confirm=None 走 done（用户取消不继续发链接）。"""
+    if state.get("user_confirmed") is True:
+        return "send_link"
+    return "done"
+
+
+def route_after_send_link(state: SurrenderState) -> str:
+    """send_link 之后的路由：一律 → done（无论成功或需跟进）。"""
+    return "done"

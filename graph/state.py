@@ -63,3 +63,12 @@ class SurrenderState(TypedDict, total=False):
     compliance_pass: bool
     repair_count: int
     violations: list[str]
+
+    # ── Phase 4: ⑦⑧ 节点产出 ──
+    # ⑦ confirm → 用户确认结果 / 确认原话（同步写入）
+    user_confirmed: bool
+    confirm_text: str
+    # ⑧ send_link → 退保链接 / 令牌 / 是否需人工跟进
+    link_token: str
+    link_url: str
+    needs_followup: bool
