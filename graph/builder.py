@@ -28,10 +28,6 @@ from graph.edges import (
 from graph.nodes import (
     make_intent_node,
     make_reason_collect_node,
-    # 兼容旧测试的 patch 目标（patch("graph.builder.placeholder_done")）：
-    # 这两个占位已不参与接线，仅保留导入名，签名与真节点一致。
-    placeholder_done,  # noqa: F401
-    placeholder_escalate,  # noqa: F401
     placeholder_intent,
     placeholder_reason_collect,
 )

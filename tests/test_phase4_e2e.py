@@ -72,7 +72,7 @@ class TestPhase4E2E:
         """User confirms → full flow through to link generation."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done, \
+             patch("graph.builder.done_node") as mock_done, \
              patch("graph.builder.confirm_node", _confirm_yes):
             mock_intent.side_effect = _surrender_intent_node
             mock_reason.side_effect = _reason_node
@@ -109,7 +109,7 @@ class TestPhase4E2E:
         """User cancels → confirm node runs but send_link is skipped."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done, \
+             patch("graph.builder.done_node") as mock_done, \
              patch("graph.builder.confirm_node", _confirm_no):
             mock_intent.side_effect = _surrender_intent_node
             mock_reason.side_effect = _reason_node
@@ -142,7 +142,7 @@ class TestPhase4E2E:
         """All Phase 4 state fields are present in final output when confirmed."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done, \
+             patch("graph.builder.done_node") as mock_done, \
              patch("graph.builder.confirm_node", _confirm_yes):
             mock_intent.side_effect = _surrender_intent_node
             mock_reason.side_effect = _reason_node
@@ -178,7 +178,7 @@ class TestPhase4E2E:
         """Phase 3 behavior preserved: compliance violation → escalate."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_escalate") as mock_escalate:
+             patch("graph.builder.escalate_node") as mock_escalate:
             mock_intent.side_effect = _surrender_intent_node
             mock_reason.side_effect = _reason_node
             mock_escalate.side_effect = lambda state: {
@@ -204,7 +204,7 @@ class TestPhase4E2E:
         """Same policy_no + session_id → same link across graph invocations."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done, \
+             patch("graph.builder.done_node") as mock_done, \
              patch("graph.builder.confirm_node", _confirm_yes):
             mock_intent.side_effect = _surrender_intent_node
             mock_reason.side_effect = _reason_node
@@ -233,7 +233,7 @@ class TestPhase4E2E:
         """needs_followup field is present (False on success)."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done, \
+             patch("graph.builder.done_node") as mock_done, \
              patch("graph.builder.confirm_node", _confirm_yes):
             mock_intent.side_effect = _surrender_intent_node
             mock_reason.side_effect = _reason_node

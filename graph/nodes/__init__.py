@@ -8,9 +8,8 @@
 - Phase 5: escalate 真实现 → graph/nodes/escalate.py（交接包组装）
 - Phase 5: done 真实现 → graph/nodes/done.py（本轮收口固定话术）
 
-placeholder_escalate / placeholder_done 保留定义（builder 以外的旧测试/骨架
-测试若引用仍可用）；占位函数签名与真实现一致（async，收 SurrenderState
-返回增量 dict），保证 builder 接线在替换前后不变。
+占位只剩 intent / reason_collect 两个（gateway 未注入时 builder 用）；
+escalate / done 在 Phase 5 已换成真实现，占位定义已删除。
 """
 from __future__ import annotations
 
@@ -34,16 +33,6 @@ async def placeholder_reason_collect(state: SurrenderState) -> dict:
     return {}
 
 
-async def placeholder_escalate(state: SurrenderState) -> dict:
-    """占位：不组装交接包。Phase 5 Task 1 起由 escalate_node 替换。"""
-    return {}
-
-
-async def placeholder_done(state: SurrenderState) -> dict:
-    """占位：本轮收口。Phase 5 Task 2 起由 done_node 替换。"""
-    return {}
-
-
 __all__ = [
     "make_intent_node",
     "make_reason_collect_node",
@@ -53,8 +42,6 @@ __all__ = [
     "done_node",
     "placeholder_intent",
     "placeholder_reason_collect",
-    "placeholder_escalate",
-    "placeholder_done",
 ]
 
 

@@ -251,12 +251,12 @@ class TestWiring:
         assert 'add_node("escalate", escalate_node)' in source
         assert 'add_node("done", done_node)' in source
 
-    def test_placeholder_definitions_kept_for_skeleton(self):
-        """占位定义保留在 graph.nodes（skeleton/旧测试可引用），签名不变。"""
-        from graph.nodes import placeholder_done, placeholder_escalate
+    def test_placeholder_escalate_and_done_definitions_removed(self):
+        """审查修复 #2：escalate / done 占位已删除（死生产代码）。"""
+        import graph.nodes as nodes_pkg
 
-        assert callable(placeholder_escalate)
-        assert callable(placeholder_done)
+        assert not hasattr(nodes_pkg, "placeholder_escalate")
+        assert not hasattr(nodes_pkg, "placeholder_done")
 
     def test_state_has_handoff_package_field(self):
         from graph.state import SurrenderState

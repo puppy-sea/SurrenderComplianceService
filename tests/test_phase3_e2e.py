@@ -43,7 +43,7 @@ class TestPhase3E2E:
         # Patch at the module level where build_graph imports them
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done:
+             patch("graph.builder.done_node") as mock_done:
             mock_intent.side_effect = lambda state: {
                 "intent": "退保", "confidence": 0.95,
                 "user_id": "user_001", "policy_no": "POL202401001234",
@@ -89,7 +89,7 @@ class TestPhase3E2E:
 
         with patch("graph.builder.make_intent_node", return_value=_intent), \
              patch("graph.builder.make_reason_collect_node", return_value=_reason), \
-             patch("graph.builder.placeholder_done", _done):
+             patch("graph.builder.done_node", _done):
             graph = build_graph(gateway=gateway)
             app = graph.compile()
 
@@ -108,7 +108,7 @@ class TestPhase3E2E:
         """If calc_sv fails, the pipeline still completes (degradation mode)."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done, \
+             patch("graph.builder.done_node") as mock_done, \
              patch("graph.nodes.fact_assembly.calc_surrender_value",
                    side_effect=RuntimeError("calc_sv: simulated failure")):
             mock_intent.side_effect = lambda state: {
@@ -141,7 +141,7 @@ class TestPhase3E2E:
         """Notice text with forbidden word → fail compliance → escalate."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_escalate") as mock_escalate:
+             patch("graph.builder.escalate_node") as mock_escalate:
             mock_intent.side_effect = lambda state: {
                 "intent": "退保", "confidence": 0.95,
                 "user_id": "user_001", "policy_no": "POL202401001234",
@@ -173,7 +173,7 @@ class TestPhase3E2E:
         """All Phase 3 state fields are present in the final output."""
         with patch("graph.builder.placeholder_intent") as mock_intent, \
              patch("graph.builder.placeholder_reason_collect") as mock_reason, \
-             patch("graph.builder.placeholder_done") as mock_done:
+             patch("graph.builder.done_node") as mock_done:
             mock_intent.side_effect = lambda state: {
                 "intent": "退保", "confidence": 0.95,
                 "user_id": "user_001", "policy_no": "POL202401001234",
