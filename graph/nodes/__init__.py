@@ -5,14 +5,16 @@
 - Task 3: policy_check 真实现 → graph/nodes/policy_check.py（纯代码，无条件接线）
 - Task 4: reason_collect 真实现 → graph/nodes/reason_collect.py（工厂注入 Gateway）
 - Phase 4: confirm + send_link 真实现 → graph/nodes/confirm.py + graph/nodes/send_link.py
+- Phase 5: escalate 真实现 → graph/nodes/escalate.py（交接包组装）
 
-escalate / done 的真实现属于后续阶段（交接包组装 / 完成话术），本阶段保持占位。
+done 的真实现属于 Phase 5 Task 2（graph/nodes/done.py），在此之前保持占位。
 占位函数签名与真实现一致（async，收 SurrenderState 返回增量 dict），
 保证 builder 接线在替换前后不变。
 """
 from __future__ import annotations
 
 from graph.nodes.confirm import confirm_node
+from graph.nodes.escalate import escalate_node
 from graph.nodes.intent import keyword_fallback, make_intent_node
 from graph.nodes.policy_check import policy_check_node
 from graph.nodes.reason_collect import make_reason_collect_node
@@ -45,6 +47,7 @@ __all__ = [
     "make_reason_collect_node",
     "keyword_fallback",
     "policy_check_node",
+    "escalate_node",
     "placeholder_intent",
     "placeholder_reason_collect",
     "placeholder_escalate",
