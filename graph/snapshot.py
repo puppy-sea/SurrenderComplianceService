@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from contextlib import nullcontext
 from pathlib import Path
+from urllib.parse import quote
 
 from middleware.span import current_span
 
@@ -52,16 +52,28 @@ STATIC_FACT_FIELDS: tuple[str, ...] = (
 DEFAULT_SNAPSHOT_DIR: Path = Path(__file__).resolve().parent.parent / "data" / "snapshots"
 
 # Windows 文件名非法字符 + 路径分隔符
-_UNSAFE_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+# （改为 urllib.parse.quote 编码，不再做"替换"——替换会让 "a/b" 和 "a_b"
+#  撞到同一个文件，跨 session 覆盖/读取快照。编码是一一对应的，可逆）
+# Windows 保留设备名（带扩展名也仍是保留名，如 CON.json 会写到设备）
+_WINDOWS_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
 
 
 def _snapshot_filename(session_id: str) -> str:
-    """session_id → 安全的快照文件名（不含路径分隔符，不能逃出快照目录）。"""
-    name = _UNSAFE_FILENAME_CHARS.sub("_", str(session_id or ""))
-    name = name.strip(". ")  # 去掉首尾点/空格：防止 "" / "." / ".." / ".. \\x"
-    if not name:
-        name = "_"
-    return f"{name}.json"
+    """session_id → 安全的快照文件名（一一对应编码，不可碰撞）。
+
+    ``quote(session_id, safe="")`` 把 ``/`` ``\\`` ``:`` ``*`` ``?`` ``"``
+    ``<`` ``>`` ``|`` 等全部转成 %XX，既不能逃出快照目录，也不会让
+    "a/b" 与 "a_b" 映射到同一个文件。空串也有唯一编码（""）。
+    Windows 保留设备名（CON 等）加 ``_`` 前缀避开设备路径。
+    """
+    encoded = quote(str(session_id or ""), safe="")
+    if encoded.upper() in _WINDOWS_RESERVED_NAMES:
+        encoded = f"_{encoded}"
+    return f"{encoded}.json"
 
 
 class SnapshotStore:
@@ -75,7 +87,12 @@ class SnapshotStore:
         self.path: Path = Path(path) if path is not None else DEFAULT_SNAPSHOT_DIR
 
     def _file(self, session_id: str) -> Path:
-        return self.path / _snapshot_filename(session_id)
+        target = self.path / _snapshot_filename(session_id)
+        # defense-in-depth：即便 _snapshot_filename 将来被改错，也绝不允许
+        # 写/读到快照目录之外
+        if not target.resolve().is_relative_to(self.path.resolve()):
+            raise ValueError(f"snapshot path escapes store directory: {target}")
+        return target
 
     def save(self, session_id: str, state: dict) -> None:
         """把 state 中的白名单静态事实写入快照（覆盖旧快照）。

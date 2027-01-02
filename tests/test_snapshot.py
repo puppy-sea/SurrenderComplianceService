@@ -267,3 +267,41 @@ class TestSnapshotSpan:
             store = SnapshotStore(tmp_path)
             store.save("s1", {"session_id": "s1", "policy_no": "P1"})
             assert store.load("s1")["policy_no"] == "P1"
+
+
+class TestSnapshotFilenameCollision:
+    """审查修复 #1：session_id 编码不可碰撞（之前 '_' 替换会让不同 id 撞同一文件）。"""
+
+    def test_slash_and_underscore_ids_map_to_different_files(self, tmp_path):
+        """'a/b' 与 'a_b' 不能写到同一个快照文件（跨 session 覆盖/泄漏）。"""
+        store = SnapshotStore(tmp_path)
+        store.save("a/b", {"session_id": "a/b", "policy_no": "P_SLASH"})
+        store.save("a_b", {"session_id": "a_b", "policy_no": "P_UNDERSCORE"})
+
+        assert store.load("a/b")["policy_no"] == "P_SLASH"
+        assert store.load("a_b")["policy_no"] == "P_UNDERSCORE"
+
+    def test_empty_dot_and_dotdot_ids_are_distinct(self, tmp_path):
+        """'' / '.' / '..' 编码后互不相同，且都不逃出目录。"""
+        store = SnapshotStore(tmp_path)
+        for sid, policy in (("", "P_EMPTY"), (".", "P_DOT"), ("..", "P_DOTDOT")):
+            store.save(sid, {"session_id": sid, "policy_no": policy})
+
+        assert store.load("")["policy_no"] == "P_EMPTY"
+        assert store.load(".")["policy_no"] == "P_DOT"
+        assert store.load("..")["policy_no"] == "P_DOTDOT"
+        assert len(list(store.path.iterdir())) == 3
+
+    def test_windows_reserved_name_does_not_collide(self, tmp_path):
+        """Windows 保留名（CON）编码后可存取，不会写到保留设备路径。"""
+        store = SnapshotStore(tmp_path)
+        store.save("CON", {"session_id": "CON", "policy_no": "P_CON"})
+        assert store.load("CON")["policy_no"] == "P_CON"
+
+    def test_encoded_filename_stays_inside_store_dir(self, tmp_path):
+        """路径穿越 id 仍落在快照目录内（编码 + is_relative_to 双保险）。"""
+        store = SnapshotStore(tmp_path / "snapshots")
+        store.save("../../etc/passwd", {"session_id": "../../etc/passwd",
+                                        "policy_no": "P_TRAV"})
+        assert store.load("../../etc/passwd")["policy_no"] == "P_TRAV"
+        assert list(store.path.iterdir())
