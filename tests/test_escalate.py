@@ -315,3 +315,29 @@ class TestSpan:
         with patch("graph.nodes.escalate.current_span", return_value=None):
             result = await escalate_node(full_state(escalation_reason="越权访问"))
         assert result["handoff_package"]["block_point"] == "越权访问"
+
+
+class TestBlockPointFromComplianceFailure:
+    """审查修复 #4：escalation_reason 为空且合规未通过时，block_point 从 violations 推导。"""
+
+    @pytest.mark.asyncio
+    async def test_block_point_derives_from_violations(self):
+        state = full_state(compliance_pass=False, violations=["含违禁词", "缺少必说话术"])
+        state.pop("escalation_reason", None)
+        result = await escalate_node(state)
+        bp = result["handoff_package"]["block_point"]
+        assert "合规检查未通过" in bp
+        assert "含违禁词" in bp
+
+    @pytest.mark.asyncio
+    async def test_block_point_defaults_when_compliance_failed_without_violations(self):
+        state = full_state(compliance_pass=False, violations=[])
+        state.pop("escalation_reason", None)
+        result = await escalate_node(state)
+        assert result["handoff_package"]["block_point"] == "合规重写 2 次仍不过"
+
+    @pytest.mark.asyncio
+    async def test_explicit_escalation_reason_wins(self):
+        state = full_state(escalation_reason="越权访问", compliance_pass=False)
+        result = await escalate_node(state)
+        assert result["handoff_package"]["block_point"] == "越权访问"
