@@ -74,3 +74,8 @@ class SurrenderState(TypedDict, total=False):
     needs_followup: bool
     # ⑧ send_link → prepare 返回的确认单文本（供用户二次确认）
     confirmation_sheet: str
+
+    # ── Phase 5: ⑨⑩ 节点产出 ──
+    # ⑨ escalate → 交接包（session_summary / confirmed_facts / completed_steps /
+    # block_point / emotion_tag / risk_tags），转人工时交人工坐席
+    handoff_package: dict

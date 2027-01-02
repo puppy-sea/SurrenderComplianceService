@@ -1,12 +1,13 @@
-"""build_graph — LangGraph 接线（骨架 + 真节点 + Phase 3 + Phase 4 nodes）
+"""build_graph — LangGraph 接线（全部 10 节点真实现）
 
 START → intent → policy_check → reason_collect → fact_assembly →
-notice_generation → compliance_gate → confirm → send_link → done.
+notice_generation → compliance_gate → confirm → send_link → done。
 
 ④ fact_assembly / ⑤ notice_generation / ⑥ compliance_gate are real
 node implementations. ⑦ confirm / ⑧ send_link are Phase 4 additions.
-The LLM nodes (①③) switch between real gateway and placeholders based
-on whether gateway is injected.
+⑨ escalate / ⑩ done are Phase 5 additions (real nodes, no longer
+placeholders).  The LLM nodes (①③) switch between real gateway and
+placeholders based on whether gateway is injected.
 """
 from __future__ import annotations
 
@@ -27,13 +28,17 @@ from graph.edges import (
 from graph.nodes import (
     make_intent_node,
     make_reason_collect_node,
-    placeholder_done,
-    placeholder_escalate,
+    # 兼容旧测试的 patch 目标（patch("graph.builder.placeholder_done")）：
+    # 这两个占位已不参与接线，仅保留导入名，签名与真节点一致。
+    placeholder_done,  # noqa: F401
+    placeholder_escalate,  # noqa: F401
     placeholder_intent,
     placeholder_reason_collect,
 )
 from graph.nodes.compliance_gate import compliance_gate_node
 from graph.nodes.confirm import confirm_node
+from graph.nodes.done import done_node
+from graph.nodes.escalate import escalate_node
 from graph.nodes.fact_assembly import fact_assembly_node
 from graph.nodes.notice_generation import notice_generation_node
 from graph.nodes.policy_check import policy_check_node
@@ -107,8 +112,10 @@ def build_graph(gateway=None, collector=None) -> StateGraph:
         graph.add_node("notice_generation", _placeholder_pass)
         graph.add_node("compliance_gate", _placeholder_pass)
 
-    graph.add_node("escalate", placeholder_escalate)
-    graph.add_node("done", placeholder_done)
+    # ── Phase 5 nodes (⑨⑩) ──
+    # escalate: 交接包组装（纯代码）；done: 本轮收口固定话术
+    graph.add_node("escalate", escalate_node)
+    graph.add_node("done", done_node)
 
     # ── Phase 4 nodes (⑦⑧) ──
     graph.add_node("confirm", confirm_node)

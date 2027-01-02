@@ -39,6 +39,8 @@ EXPECTED_FIELDS = {
     "user_confirmed", "confirm_text", "link_token", "link_url", "needs_followup",
     # Regression fix: confirmation_sheet from prepare
     "confirmation_sheet",
+    # Phase 5 addition
+    "handoff_package",
 }
 
 BASE_STATE = {"session_id": "sess-1", "user_id": "user_001", "user_input": "你好"}
@@ -60,7 +62,7 @@ def test_surrender_state_has_all_expected_fields():
     """SurrenderState 字段与 plan 接口对应（含审查后新增的 offer_options / needs_selection）。"""
     annotations = set(SurrenderState.__annotations__)
     assert annotations == EXPECTED_FIELDS
-    assert len(EXPECTED_FIELDS) == 29
+    assert len(EXPECTED_FIELDS) == 30
 
 
 def test_messages_channel_is_append_reducer():
