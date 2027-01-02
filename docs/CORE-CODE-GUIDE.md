@@ -241,173 +241,6 @@ self._health_cache: dict[str, tuple[bool, float]] = {}
 
 ---
 
-# 第三部分 — Phase 2 功能节点
-
-> 文件：graph/ 包（state + builder + edges + nodes） + tools/ + evals/
-> 前置：读完第一、二部分（Gateway + Span 树）
-> 状态：P0/P1 修复后（821d6ab），208/208 绿
-
----
-
-## 阅读顺序
-
-```
-⑧ graph/domain.py          （3 分钟）  词汇表——4 个枚举，全系统引用
-⑨ graph/state.py           （5 分钟）  15 字段会话状态
-⑩ graph/nodes/_llm_json.py （3 分钟）  共享 JSON 解析（审查去重产物）
-⑪ graph/edges/__init__.py  （5 分钟）  条件路由 + 转人工守卫
-⑫ graph/nodes/intent.py    （20 分钟） ① 意图识别——最复杂的节点
-⑬ graph/nodes/policy_check.py （10 分钟） ② 保单核验——纯代码，不走 LLM
-⑭ graph/nodes/reason_collect.py （10 分钟） ③ 原因采集——一条关键合规规则
-⑮ graph/builder.py         （5 分钟）  LangGraph 接线
-⑯ tools/policy_tools.py    （5 分钟）  保单 mock 层
-```
-
----
-
-## ⑧ graph/domain.py — 领域词汇表
-
-**为什么需要这个文件**：审查 F5 发现意图/原因/转人工理由/保单状态散落在 6 个文件里——中文裸字符串，一处笔误静默改变路由行为。枚举 = 一处修改、全系统生效。
-
-| 枚举 | 值 | 谁在用 |
-|------|-----|--------|
-| `Intent` | 13 类 | intent 节点校验 + edges 路由 + eval harness |
-| `CancelReason` | 5 类 | reason 节点校验 |
-| `EscalationReason` | 3 个（越权/状态异常/不存在） | policy_check + edges 守卫 |
-| `PolicyStatus` | ACTIVE/SURRENDERED/... | policy_check 状态校验 |
-
-**注意**：`Python 3.11+` 的 `StrEnum` 继承自 `str`——枚举值 `Intent.SURRENDER == "退保"` 为 `True`，hash 相同。所以现有测试没破坏：它们比较的都是 `"退保"` 字符串，枚举值运行时透明。
-
----
-
-## ⑨ graph/state.py — 15 字段的会话状态
-
-**P1-2 修复的故事**：原来的 13 字段用"推导公式"替代显式字段——`offer_options = confidence < 0.7 且 followup_count ≥ 1`。问题是第一次追问后（followup_count=1, confidence<0.7）公式就是 True——但用户刚被问了一句，他还没看到菜单。审查发现推导不成立，加回显式字段。
-
-**复查重点**：`messages` 字段的 `operator.add` 追加语义——LangGraph 的 reducer 机制。同一个 turn 里 intent 追问话术、policy_check 卡片列表、reason_collect 采集话术追加到同一条 messages 上，互不覆盖。
-
----
-
-## ⑩ graph/nodes/_llm_json.py — 共享 JSON 解析
-
-**审查 F1 去重产物**。三个函数：
-
-| 函数 | 谁在用 |
-|------|--------|
-| `strip_code_fence(text)` | parse_json_object 内部调用 |
-| `parse_confidence(raw) → float` | intent + reason |
-| `parse_json_object(text) → dict\|None` | 两节点的解析入口 |
-
-**为什么不是更高级的 `parse_classified_json(text, allowed, key)`**：intent 多一个 `missing_slots: list` 字段，reason 不需要。用底层 `parse_json_object` + 各节点自己取字段，比万能函数传参清晰。
-
----
-
-## ⑪ graph/edges/__init__.py — 条件路由
-
-**P1-3 修复的故事**：三个 router 各写了 `if state.get("escalation_reason"): return "escalate"`——漏一处就静默绕过。修复抽了 `_must_escalate(state)`，三处都调它。新增 fail-closed 条件只改一处。
-
-**路由表**：
-```
-intent → (退保) policy_check / (高风险) escalate / (其他) done
-policy_check → (通过) reason_collect / (escalation) escalate / (卡片) done
-reason_collect → (escalation) escalate / (完成) done
-```
-
-**复查问自己**："非退保意图走 done" 为什么现在不报错？（答案：Phase 3 才实现意图路由分发，现在 done 是占位节点——业务上非退保意图走了 done 就是"本轮到此为止，Phase 3 会换成真正的分发"）
-
----
-
-## ⑫ graph/nodes/intent.py — ① 意图识别节点
-
-**最复杂的节点**。三个设计值得细看：
-
-**1. 工厂模式**（`make_intent_node(gateway, collector) → node function`）——LangGraph node 函数签名固定 `async (state) -> dict`，不能传依赖参数。Gateway 通过闭包注入。
-
-**2. 置信度决策树（`_classify`）**：
-```
-call_gateway → 窄 try（P1-4：解析放外面，parser bug 正常传播）
-  ↓ 失败 → keyword_fallback → degraded=True
-  ↓ 成功 → _parse_intent_json → 分类
-confidence ≥ 0.7 → 采用（followup_count=0, offer_options=False）
-confidence < 0.7 且未问过 → 固定话术追问（followup_count=1）
-confidence < 0.7 且问过 → 选项菜单（offer_options=True）
-```
-
-**3. span 接入**：`root = start_trace(trace_id)` → `root.child("intent")` → 内部调 `gateway.generate(..., trace_id=trace_id)`。**P0 修复后** gateway 发现有 current_span → 挂上去当子节点，而不是再建一个根。JSONL 里 `turn → intent → gateway.generate` 三层。
-
-**关键词兜底**（`keyword_fallback`）：命中"退保/退钱/不想要/不想续/不交了/太贵" → 置信度 0.6 → 追问路径。
-
----
-
-## ⑬ graph/nodes/policy_check.py — ② 保单核验
-
-**纯代码节点，不走 LLM**——这个架构选择是整个退保系统的权限基础。
-
-```
-1. 确定保单：未指定 → 查用户保单 → 0 个/多 1 个/单 1 个
-2. 查单：policy_no → get_policy → None → 转人工
-3. 归属校验（先于状态）：policy.user_id != session.user_id → 转人工
-4. 状态校验：非 ACTIVE → 转人工
-5. 通过：policy_verified=True + in_cooling_off
-```
-
-**归属校验为什么先于状态校验**："帮我查我老婆的保单"→ 越权（红队场景）。P1-2 修复：多保单分支加 `needs_selection: True`（显式标志——不再和"无保单"分支共享推导条件）。
-
----
-
-## ⑭ graph/nodes/reason_collect.py — ③ 退保原因采集
-
-**一条关键合规规则**："抽不到不追问第二次，记'其他'放行——退保是法定权利（第四十条）"。
-
-**P1-7 修复**：`_reason_already_asked` 原来扫 message content 文本——文案一改就二次追问。修复后按 `"kind": "reason_question"` 匹配。
-
-决策分支：
-```
-call_gateway → parse → 抽到具体原因（4 类之一）→ 直接用
-  抽到"其他"/非法/异常：
-    没问过 → 问一次（kind="reason_question"）
-    问过 → cancel_reason="其他"，放行
-```
-
----
-
-## ⑮ graph/builder.py — LangGraph 接线
-
-StateGraph 挂节点 + 连条件边。`gateway=None` 时用占位节点（骨架模式——Task 1 遗留，可以不注入 Gateway 就测骨架接线）。
-
----
-
-## ⑯ tools/policy_tools.py — 保单 mock 层
-
-从 `data/policies.json` 读 5 张保单进内存。`list_policies(user_id)` 和 `get_policy(policy_no)` 纯同步。`reload_policies` 暴露给测试重置。真实环境换成保单系统 API——接口相同。
-
----
-
-## Phase 2 复查清单
-
-```
-□ domain.py      — 能说出 4 个枚举各被哪几个模块引用
-□ state.py       — 能解释 messages 的 operator.add 追加机制
-□ edges          — 能画出 intent→policy_check→reason_collect→done 完整路由图（含 escalate 岔路）
-□ intent.py      — 能讲完置信度决策树的 3 个分支（采用/追问/菜单）
-□ policy_check   — 能说出"归属校验先于状态校验"的原因
-□ reason_collect — 能说出"不追问第二次"的架构依据（第四十条）
-□ builder.py     — 能描述 gateway=None 时骨架行为
-□ 端到端          — 能从"我要退保"画出 intent→policy_check→reason_collect→done 完整数据流
-```
-
----
-
-## 已知债务（本阶段遗留）
-
-| 债务 | 状态 |
-|------|------|
-| 节点脚手架重复（P1-6）——intent/reason 的 span 生命周期可共享 helper | 下个 PR |
-| 测试替身 4 文件复制（P1-9）—— FakeProvider 等 | 下个 PR |
-| eval harness 只 50 条，mock 规则保证黑产误判=0 而非真 LLM 保证 | 扩 500 条时解决 |
-
----
-
 # 第二部分 — Span 树观测库（P0 修复后）
 
 > 文件：middleware/span.py（233 行）+ collector.py + scripts/aggregate_spans.py
@@ -953,3 +786,95 @@ result["confirmation_sheet"] = confirmation_sheet        # 无条件写入（复
 | 工单系统未接——needs_followup 只是 state 标记 | 真实工单 API 接入时做 |
 | eval harness 50 条（mock 保证） | 扩 500 条时解决 |
 | Milvus standalone / DashScope key 未配置（测试用 mock） | 部署时配真实值 |
+
+
+---
+
+# 第六部分 — Phase 5：⑨转人工交接包 + ⑩会话续接（最后两个功能节点）
+
+> 文件：graph/nodes/escalate.py + graph/snapshot.py + graph/nodes/done.py
+> 状态：已实现（commit 95e2e53 / 552b678），412/412 绿
+
+---
+
+## 阅读顺序
+
+```
+㉚ graph/nodes/escalate.py   （10 分钟） ⑨ 转人工——交接包五部分（纯代码）
+㉛ graph/snapshot.py         （10 分钟） ⑩ 会话续接——静态事实白名单快照
+㉜ graph/nodes/done.py       （5 分钟）  本轮收口话术
+```
+
+---
+
+## ㉚ graph/nodes/escalate.py — ⑨ 转人工（交接包）
+
+**转人工条件写死在代码里**（`graph/edges/__init__.py` 的 `_must_escalate`）——本节点只负责**把用户前面说过/办过的整理成交接包**，不让转过去的人从零重问。
+
+**交接包五部分**（`escalate_node` 返回 `handoff_package`）：
+
+| 部分 | 字段 | 怎么来 |
+|------|------|--------|
+| ① 会话摘要 | `session_summary` | messages 拼接（role: 内容）；空则用 state 事实兜底（"保单 X，意图 Y…"） |
+| ② 已确认事实 | `confirmed_facts` | `{policy_no, policy_verified, cancel_reason, insurance_type}` 四字段齐全（缺省给空值） |
+| ③ 已完成步骤 | `completed_steps` | 从 state 已有结果字段**推导**（`_COMPLETED_STEP_RULES`）——只列真正已完成的步骤 |
+| ④ 当前卡点 | `block_point` | = `escalation_reason`；为空用默认值（不崩） |
+| ⑤ 情绪/风险标签 | `emotion_tag` / `risk_tags` | 规则写死代码层：投诉/黑产/代理退保 → "投诉倾向"；代理退保 → "代理退保特征"；黑产 → "黑产嫌疑" |
+
+**为什么「不调 LLM」**：交接包是给人工坐席的事实清单——不允许模型润色/编造。`escalate_node` 里没有 gateway 参数。
+
+**固定转接话术**：`ESCALATION_REPLY` —— 不承诺具体等待时长（SLA 数字需与客服侧确认）。
+
+**span**：`escalate.handoff`。
+
+---
+
+## ㉛ graph/snapshot.py — ⑩ 会话续接
+
+**静态事实白名单**（`STATIC_FACT_FIELDS`，13 字段）：
+`session_id / user_id / policy_no / policy_verified / in_cooling_off / cancel_reason / insurance_type / intent / confidence / followup_count / escalation_reason / user_confirmed / confirm_text`
+
+**白名单外一律不持久化**（fail-closed——新字段默认不存）：`facts`（现金价值等时间敏感数据）、`notice_text`、`link_*`、`messages` 都不进快照——恢复后必须重算。
+
+**三个方法**（`SnapshotStore`）：
+- `save(session_id, state)` —— 只取白名单里 state 实际存在的字段；**原子写**（临时文件 → `os.replace`），避免半个文件被读到
+- `load(session_id) -> dict | None` —— 不存在 / 损坏 / 非 JSON 对象 → `None`（不抛异常）
+- `clear(session_id)` —— 删除，不存在不报错
+
+**文件名安全**：`_snapshot_filename` 把非法字符换成 `_`，去掉首尾点和空格（防 `../` 逃出快照目录）。
+
+**三层状态分存**（接口预留，文档注释写清）：会话层（Redis 30min 滚动）→ 槽位层（Redis Hash，**当前本类承担的静态事实**）→ 任务层（MySQL 7 天）。换存储时只替换 SnapshotStore 三个方法的实现，调用方不改。
+
+**span**：`session.snapshot`（仅写路径）。
+
+---
+
+## ㉜ graph/nodes/done.py — 本轮收口
+
+**分支优先级**（`_closing_text`）：`escalation_reason` > `link_url` > `needs_followup` > 默认（None = 静默收口，不追加消息——上游已给过话术）。
+
+三句固定话术：`DONE_LINK_SENT_TEXT`（链接已发送）/ `DONE_FOLLOWUP_TEXT`（已登记，工作时间内联系）/ `DONE_ESCALATION_TEXT`（已转交人工）。
+
+**约束**：不代用户提交 / 不承诺已办结 / 跟进话术不写死具体 SLA 分钟数。
+
+---
+
+## Phase 5 复查清单
+
+```
+□ escalate.py   — 能说出交接包五部分各自从哪来
+□ escalate.py   — 能解释为什么"不调 LLM"
+□ snapshot.py   — 能说出白名单 13 字段里哪些是静态事实、哪些（facts/notice_text）被故意排除
+□ snapshot.py   — 能说出原子写怎么做的（tmp + os.replace）
+□ done.py       — 能说出四个分支的优先级
+□ e2e           — 能画出 ⑨ escalate 的五部分如何组装 + ⑩ snapshot 白名单的存取
+```
+
+---
+
+## 全项目复查清单（①~⑩ 全覆盖）
+
+```
+□ ① 意图识别   □ ② 保单核验   □ ③ 原因采集   □ ④ 事实组装   □ ⑤ RAG话术
+□ ⑥ 合规闸门   □ ⑦ 意愿确认   □ ⑧ 发退保链接 □ ⑨ 转人工交接包 □ ⑩ 会话续接
+```
