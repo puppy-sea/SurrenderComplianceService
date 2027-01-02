@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from graph.edges import _must_escalate
 from graph.state import SurrenderState
 
 # 固定结束话术（三选一）
@@ -20,7 +21,7 @@ DONE_ESCALATION_TEXT = "您的诉求已转交人工客服跟进，请稍候。"
 
 def _closing_text(state: SurrenderState) -> str | None:
     """按 state 选择收口话术；都不命中返回 None（静默收口）。"""
-    if state.get("escalation_reason"):
+    if _must_escalate(state):
         return DONE_ESCALATION_TEXT
     if state.get("link_url"):
         return DONE_LINK_SENT_TEXT

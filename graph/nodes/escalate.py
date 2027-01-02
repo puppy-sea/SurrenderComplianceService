@@ -17,6 +17,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 from graph.domain import Intent
+from graph.edges import ESCALATION_INTENTS
 from graph.state import SurrenderState
 from middleware.span import current_span
 
@@ -24,9 +25,8 @@ from middleware.span import current_span
 ESCALATION_REPLY = "已为您转接人工客服，请稍候，人工客服会查看您前面的办理进度。"
 
 # 情绪标签规则（代码层）：这些意图 → 投诉倾向；其余 → 正常
-_COMPLAINT_INTENTS = frozenset({
-    Intent.COMPLAINT, Intent.BLACK_INDUSTRY, Intent.AGENT_SURRENDER,
-})
+# 从 edges.ESCALATION_INTENTS 派生（去掉"转人工"这个意图本身）——单一来源
+_COMPLAINT_INTENTS = frozenset(ESCALATION_INTENTS) - {Intent.ESCALATE}
 
 # 风险标签规则（代码层）：意图 → 标签
 _RISK_TAGS_BY_INTENT = {
@@ -122,6 +122,19 @@ def _risk_tags(intent) -> list[str]:
     return [tag] if tag else []
 
 
+def _block_point(state: SurrenderState) -> str:
+    """当前卡点：优先 escalation_reason；缺失时从合规失败推导（不崩）。"""
+    reason = state.get("escalation_reason")
+    if reason:
+        return reason
+    if state.get("compliance_pass") is False:
+        violations = state.get("violations") or []
+        if violations:
+            return f"合规检查未通过：{'；'.join(str(v) for v in violations)}"
+        return "合规重写 2 次仍不过"
+    return DEFAULT_BLOCK_POINT
+
+
 def build_handoff_package(state: SurrenderState) -> dict:
     """组装交接包（escalation_reason 为空也能组装，纯函数）。"""
     intent = state.get("intent")
@@ -129,7 +142,7 @@ def build_handoff_package(state: SurrenderState) -> dict:
         "session_summary": _build_session_summary(state),
         "confirmed_facts": _build_confirmed_facts(state),
         "completed_steps": _build_completed_steps(state),
-        "block_point": state.get("escalation_reason") or DEFAULT_BLOCK_POINT,
+        "block_point": _block_point(state),
         "emotion_tag": _emotion_tag(intent),
         "risk_tags": _risk_tags(intent),
     }
